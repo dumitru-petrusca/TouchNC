@@ -514,7 +514,30 @@ export abstract class Settings {
     return this.settings?.groups ?? [];
   }
 
-  get = <T>(path: string): Setting<T, any> | undefined => this.settings?.getSetting<T>(path.toLowerCase());
+  get = <T>(path: string): Setting<T, any> | undefined => {
+    const root = this.settings;
+    if (root == undefined) {
+      return undefined;
+    }
+    // Status reports look settings up several times a second (e.g. the DRO's handwheel lock, [N2]): remember
+    // the ones found, for this settings tree, instead of walking the whole tree each time.
+    if (this.lookupRoot !== root) {
+      this.lookupRoot = root;
+      this.lookup.clear();
+    }
+    const key = path.toLowerCase();
+    const cached = this.lookup.get(key);
+    if (cached != undefined && cached.path.toLowerCase() == key) {
+      return cached as Setting<T, any>;
+    }
+    const s = root.getSetting<T>(key);
+    if (s != undefined) {
+      this.lookup.set(key, s);
+    }
+    return s;
+  }
+  private lookupRoot?: SettingGroup
+  private readonly lookup = new Map<string, Setting<any, any>>()
   intSetting = (path: string) => this.get(path) as IntegerSetting;
   floatSetting = (path: string) => this.get(path) as FloatSetting;
   pinSetting = (path: string) => this.get(path) as PinSetting;

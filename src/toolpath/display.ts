@@ -6,7 +6,9 @@ import {numFieldButton, selectField} from '../ui/controls';
 import {panel} from '../ui/ui';
 import {NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from '../dialog/dialogShell';
-import {Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel, toolTableChannel} from '../events/eventbus';
+import {
+  Coordinate, GCodeFile, modalChannel, programModelChannel, statusReportChannel, tabSelectChannel, toolTableChannel,
+} from '../events/eventbus';
 import {buildModel, GCodeModel, Tool} from './gcodeModel';
 import {slotTool} from '../machine/tools';
 import {simulateStock} from './stockSim';
@@ -123,12 +125,19 @@ class ToolPathDisplay {
     this.simPanel.render();
 
     this.root = root;
-    // WebGL needs the element to be attached and sized: create the viewer lazily
-    requestAnimationFrame(() => {
-      if (!this.viewer && this.ensureViewer(canvasHolder) && this.gcodeFile?.content) {
+    // WebGL needs the element to be attached and sized: create the viewer lazily, once its tab is shown
+    // (not at startup while another tab is, [N4])
+    const create = () => {
+      if (!this.viewer && canvasHolder.isConnected && this.ensureViewer(canvasHolder) && this.gcodeFile?.content) {
         this.showToolPath(wposToXYZ(currentState));
       }
-    });
+    };
+    requestAnimationFrame(create);
+    tabSelectChannel.register(() => {
+      if (!this.viewer) {
+        requestAnimationFrame(create);
+      }
+    }, 'toolpath-viewer');
     return root;
   }
 

@@ -229,6 +229,22 @@ describe('Viewer3D setup', () => {
     expect(render).toHaveBeenCalledTimes(2);
   });
 
+  test('[N4] a viewer in a tab that is not shown (detached) does not render until it is shown again', () => {
+    const div = container();
+    const v = new Viewer3D(div);
+    flushFrames();
+    const render = inner(v).renderer.render as jest.Mock;
+    render.mockClear();
+    div.remove();
+    v.render();
+    flushFrames();
+    expect(render).not.toHaveBeenCalled();
+    document.body.appendChild(div);
+    resizeCallbacks.forEach(cb => cb());  // shown again: the resize observer fires
+    flushFrames();
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+
   test('orbiting (controls change) re-renders', () => {
     const v = new Viewer3D(container());
     flushFrames();

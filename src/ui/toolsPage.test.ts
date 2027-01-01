@@ -90,9 +90,11 @@ const sideLabels = () => [...side().querySelectorAll('.selectRowLabel, .numField
 /** Loads tool n as the controller would report it (via $G). */
 const reportTool = (n: number) => processModal(`[GC:G0 G54 G17 ${currentModal.units} G90 G94 M5 M9 T${n} F0 S0]`);
 
+/** Builds the page and shows it: the holder preview's viewer is created when the Tools tab is first shown ([N4]). */
 function build(): HTMLElement {
   const e = toolsPanel();
   document.body.appendChild(e);
+  tabSelectChannel.sendEvent(new TabSelectEvent(TAB_TOOLS, e));
   return e;
 }
 

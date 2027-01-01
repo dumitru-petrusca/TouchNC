@@ -205,7 +205,7 @@ afterEach(() => {
 describe('ToolPathDisplay element and viewer', () => {
   test('element() builds the canvas holder, status line and hidden playback bar, and creates the viewer on the next frame', async () => {
     const l = load();
-    const root: HTMLElement = l.display.element('preview');
+    const root: HTMLElement = document.body.appendChild(l.display.element('preview'));
     expect(root.id).toBe('preview');
     expect(root.children).toHaveLength(3);  // canvas, status, simulation panel (chart + controls)
     expect((root.querySelector('#sim-bar') as HTMLElement).style.display).toBe('none');
@@ -241,6 +241,25 @@ describe('ToolPathDisplay element and viewer', () => {
     expect(viewer.setToolPosition).toHaveBeenCalledWith(0, 0, 0, expect.objectContaining({diameter: 6}));
   });
 
+  test('[N4] a preview built while another tab is shown creates its viewer only when its tab is shown', async () => {
+    const l = load();
+    l.display.setGcodeFile(file('a.nc', CLEAN));
+    const root: HTMLElement = l.display.element('preview');  // detached: its tab is not shown
+    await jest.advanceTimersByTimeAsync(20);
+    expect(mockViewers).toHaveLength(0);
+    l.bus.tabSelectChannel.sendEvent(new l.bus.TabSelectEvent('Manual', document.createElement('div')));
+    await jest.advanceTimersByTimeAsync(20);
+    expect(mockViewers).toHaveLength(0);  // still not shown
+    document.body.appendChild(root);
+    l.bus.tabSelectChannel.sendEvent(new l.bus.TabSelectEvent('Program', root));
+    await jest.advanceTimersByTimeAsync(20);
+    expect(mockViewers).toHaveLength(1);
+    expect(mockViewers[0].setModel).toHaveBeenCalledTimes(1);  // the loaded file is drawn
+    l.bus.tabSelectChannel.sendEvent(new l.bus.TabSelectEvent('Program', root));
+    await jest.advanceTimersByTimeAsync(20);
+    expect(mockViewers).toHaveLength(1);
+  });
+
   test('the rAF callback does nothing when the viewer already exists', async () => {
     const l = load();
     l.display.setGcodeFile(file('a.nc', CLEAN));
@@ -257,7 +276,7 @@ describe('ToolPathDisplay element and viewer', () => {
     mockViewerError = new Error('no WebGL');
     const l = load();
     l.display.setGcodeFile(file('a.nc', CLEAN));
-    const root = l.display.element('preview');
+    const root = document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     expect(status(root).textContent).toBe('3D view unavailable: Error: no WebGL');
     expect(status(root).classList.length).toBe(2);  // the warning style
@@ -270,7 +289,7 @@ describe('ToolPathDisplay element and viewer', () => {
     const l = load();
     l.display.showToolPath(new l.bus.Coordinate(0, 0, 0));
     expect(mockViewers).toHaveLength(0);
-    l.display.element('x');
+    document.body.appendChild(l.display.element('x'));
     l.display.showToolPath(new l.bus.Coordinate(0, 0, 0));  // viewer, but no file
     expect(mockViewers).toHaveLength(1);
     expect(mockViewers[0].setModel).not.toHaveBeenCalled();
@@ -282,7 +301,7 @@ describe('ToolPathDisplay element and viewer', () => {
       throw new Error('bad file');
     });
     l.display.setGcodeFile(file('a.nc', CLEAN));
-    const root = l.display.element('preview');
+    const root = document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     expect(status(root).textContent).toBe('Cannot read G-code: Error: bad file');
     expect(mockViewers[0].setModel).not.toHaveBeenCalled();
@@ -340,7 +359,7 @@ describe('ToolPathDisplay toolbar', () => {
   test('a toolbar created before the viewer is synced when the viewer appears', async () => {
     const l = load();
     const bar: HTMLElement = l.display.toolbar();
-    l.display.element('preview');
+    document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     expect(isToggled(buttonByTitle(bar, 'Show toolpaths'))).toBe(true);
   });
@@ -452,7 +471,7 @@ describe('ToolPathDisplay validation', () => {
     const error = jest.spyOn(l.messages, 'error');
     const warning = jest.spyOn(l.messages, 'warning');
     l.display.setGcodeFile(file('bad.nc', BAD));
-    l.display.element('preview');
+    document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     expect(error).toHaveBeenCalledWith(expect.stringMatching(/^bad\.nc: 1 error, 1 warning$/));
     expect(error).toHaveBeenCalledWith(expect.stringMatching(/^\u2022 Cutting with the spindle off \(lines? /));
@@ -476,7 +495,7 @@ describe('ToolPathDisplay validation', () => {
     const warning = jest.spyOn(l.messages, 'warning');
     const error = jest.spyOn(l.messages, 'error');
     l.display.setGcodeFile(file('w.nc', NO_CUTS));
-    l.display.element('preview');
+    document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     expect(error).not.toHaveBeenCalled();
     expect(warning).toHaveBeenCalledWith(expect.stringMatching(/^w\.nc: 0 errors, \d+ warnings?$/));
@@ -488,7 +507,7 @@ describe('ToolPathDisplay validation', () => {
     const l = load();
     const info = jest.spyOn(l.messages, 'info');
     l.display.setGcodeFile(file('<a>&b.nc', CLEAN));
-    l.display.element('preview');
+    document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     expect(info).toHaveBeenCalledWith('<a>&b.nc: checked, no problems found');
     expect(l.display.validationErrors()).toEqual([]);
@@ -499,7 +518,7 @@ describe('ToolPathDisplay validation', () => {
     const l = load();
     const warning = jest.spyOn(l.messages, 'warning');
     l.display.setGcodeFile(file('t.nc', CLEAN));
-    l.display.element('preview');
+    document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     // X travel -20..0 (homing towards +X), the program goes to X30
     expect(warning).toHaveBeenCalledWith('\u2022 Goes outside the machine travel in X (if the machine is homed)');
@@ -512,7 +531,7 @@ describe('ToolPathDisplay validation', () => {
     l.machine.currentState.wpos = [0, 0, 0];
     const info = jest.spyOn(l.messages, 'info');
     l.display.setGcodeFile(file('t.nc', CLEAN));
-    l.display.element('preview');
+    document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     expect(info).toHaveBeenCalledWith('t.nc: checked, no problems found');
   });
@@ -551,7 +570,7 @@ describe('ToolPathDisplay public API', () => {
     l.bus.programModelChannel.register(listener);
     l.display.setGcodeFile(file('a.nc', CLEAN));
     expect(listener).toHaveBeenCalledTimes(1);
-    l.display.element('preview');
+    document.body.appendChild(l.display.element('preview'));
     await jest.advanceTimersByTimeAsync(20);
     expect(listener).toHaveBeenCalledTimes(2);
     l.display.clear();
@@ -871,7 +890,7 @@ describe('ToolPathDisplay settings dialog', () => {
 
   test('Reset without a file keeps working', () => {
     const l = load();
-    l.display.element('preview');
+    document.body.appendChild(l.display.element('preview'));
     const bar = l.display.toolbar();
     buttonByTitle(bar, 'Stock and simulation settings').click();
     const rows = settingsRows();

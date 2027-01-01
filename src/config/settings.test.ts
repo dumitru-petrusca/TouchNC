@@ -1,4 +1,4 @@
-import {alpha, AlphanumericSetting, bool, BooleanSetting, cloneSetting, float, float_, FloatSetting, group, GroupSetting, groupName, int, int_, IntegerSetting, pin, select, SelectSetting, SettingAttr, settingName, Settings, string, StringSetting} from './settings';
+import {alpha, AlphanumericSetting, bool, BooleanSetting, cloneSetting, float, float_, FloatSetting, group, GroupSetting, groupName, int, int_, IntegerSetting, pin, select, SelectSetting, SettingAttr, SettingGroup, settingName, Settings, string, StringSetting} from './settings';
 import {PinCap} from './esp32';
 
 test('pin validation', () => {
@@ -136,3 +136,31 @@ describe('parseSetting of an [ESP400] choice (T: B)', () => {
     expect(parse({P: 'WiFi/Mode', T: 'B', V: '2', O: [{'Off': 0}, {'STA': 1}, {'AP': 2}]}).getValue()).toBe('AP')
   })
 })
+
+describe('Settings.get', () => {
+  class TestSettings extends Settings {
+    protected loadSettings = () => Promise.reject('unused')
+    saveSetting = () => Promise.resolve()
+    saveSettings = () => Promise.resolve()
+  }
+  const tree = (value: number) => {
+    const root = new SettingGroup('', SettingAttr.VIRTUAL);
+    const axes = new SettingGroup('/axes', SettingAttr.VIRTUAL);
+    axes.settings.push(int_('/axes/X/Steps', value, 0, 1000));
+    root.groups.push(axes);
+    return root;
+  };
+
+  test('[N2] finds a setting case-insensitively, walking the tree once per setting and tree', () => {
+    const s = new TestSettings();
+    expect(s.get('/axes/x/steps')).toBeUndefined();  // not loaded
+    s.settings = tree(1);
+    const walk = jest.spyOn(s.settings, 'getSetting');
+    expect(s.get('/axes/x/steps')?.getValue()).toBe(1);
+    expect(s.get('/AXES/X/STEPS')?.getValue()).toBe(1);
+    expect(walk).toHaveBeenCalledTimes(1);
+    expect(s.get('/axes/y/steps')).toBeUndefined();
+    s.settings = tree(2);  // reloaded: a new tree
+    expect(s.get('/axes/x/steps')?.getValue()).toBe(2);
+  });
+});

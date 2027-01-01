@@ -46,6 +46,7 @@ class ToolsPage {
   private session = 0
   private sideTab: SideTab = 'measure'
   private viewer: ToolHolderViewer3D | null = null
+  private viewerFailed = false
   private previewSlot?: number
   private previewHolderKey = ''
   private previewHadContent = false
@@ -63,11 +64,6 @@ class ToolsPage {
 
   build(): HTMLElement {
     activePage = this;
-    try {
-      this.viewer = new ToolHolderViewer3D(this.previewStage);
-    } catch {
-      this.viewer = null;
-    }
     connectionChannel.register(() => {
       this.session++;
       this.refresh();
@@ -83,7 +79,7 @@ class ToolsPage {
       }
     }, 'tools-page');
     tabSelectChannel.register(e => {
-      if (e.tabId == TAB_TOOLS && this.viewer) {
+      if (e.tabId == TAB_TOOLS && this.ensureViewer()) {
         requestAnimationFrame(() => {
           this.viewer?.resize();
           if (this.previewHadContent) this.viewer?.fitCamera();
@@ -92,6 +88,26 @@ class ToolsPage {
     }, 'tools-page');
     this.refresh();
     return panel('tools-page', pageClass, [this.list, this.preview, this.side]);
+  }
+
+  /**
+   * The holder preview's WebGL viewer, created the first time the Tools tab is shown rather than at
+   * startup, while another tab is ([N4]); null if WebGL is not available.
+   */
+  private ensureViewer(): ToolHolderViewer3D | null {
+    if (this.viewer == null && !this.viewerFailed) {
+      try {
+        this.viewer = new ToolHolderViewer3D(this.previewStage);
+      } catch {
+        this.viewerFailed = true;
+        return null;
+      }
+      // show the selected tool in the new viewer, framing it
+      this.lastPreviewSig = '';
+      this.previewHadContent = false;
+      this.updatePreview();
+    }
+    return this.viewer;
   }
 
   /** Never apply a pending confirmation or numpad entry to a different controller/draft. */

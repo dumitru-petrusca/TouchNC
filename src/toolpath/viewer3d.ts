@@ -286,6 +286,11 @@ export class Viewer3D {
     this.renderQueued = true;
     requestAnimationFrame(() => {
       this.renderQueued = false;
+      // A viewer in a tab that is not shown is detached ([N4]): drawing it would only cost frames (status
+      // reports move the tool 20 times a second). The resize observer renders it when its tab is shown.
+      if (!this.canvas.isConnected) {
+        return;
+      }
       this.renderer.render(this.scene, this.camera);
     });
   }

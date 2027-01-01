@@ -212,7 +212,9 @@ Next Q: 18
   new input ([R56]).
 - [N4] 2.5D `manifold-3d` stock simulation is debounced (`30` ms in Program view, `90` ms in
   Conversational preview) and renders WebGL frames on demand rather than in a continuous loop
-  ([R52], [R55]).
+  ([R52], [R55]). A 3D view in a tab that is not shown draws nothing (status reports keep its
+  scene current and it draws when its tab is shown again), and the Program and Tools tabs create
+  their WebGL viewers the first time the tab is shown, not at startup.
 - [N5] Automated test suites (Jest unit tests, Playwright E2E tests against `fluidnc-web-sim.py`,
   and Python simulator unit tests) run without physical CNC hardware ([C4]).
 
