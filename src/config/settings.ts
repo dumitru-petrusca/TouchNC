@@ -196,6 +196,8 @@ export class StringSetting extends Setting<string, StringSetting> {
   min: number
   max: number
   secret: boolean
+  /** Edited with a dedicated dialog instead of a text field: `bands` for feed bands ([R400]). */
+  editor?: 'bands'
 
   constructor(name: string, defaultValue: string, min: number, max: number, secret = false) {
     super(name, defaultValue)
@@ -204,7 +206,11 @@ export class StringSetting extends Setting<string, StringSetting> {
     this.secret = secret;
   }
 
-  clone = () => new StringSetting(this.path, this.defaultValue, this.min, this.max, this.secret).withValueOf(this);
+  clone = () => {
+    const s = new StringSetting(this.path, this.defaultValue, this.min, this.max, this.secret).withValueOf(this);
+    s.editor = this.editor;
+    return s;
+  }
   accept = <R>(v: SettingVisitor<R>): R => v.string(this);
 }
 
@@ -452,6 +458,11 @@ export const selectPrefix = (value: string, values: string[]) => {
 /** Marks a setting as written only when configured ([R378]). */
 export function sparse<S extends Setting<any, any>>(s: S): S {
   s.sparse = true;
+  return s;
+}
+/** A text setting holding feed bands, edited with the bands dialog ([R400]). */
+export function bandsText(s: StringSetting): StringSetting {
+  s.editor = 'bands';
   return s;
 }
 export const pin = (cap: PinCap) => new PinSetting("", NO_PIN_CONFIG, cap).setValue(NO_PIN_CONFIG);

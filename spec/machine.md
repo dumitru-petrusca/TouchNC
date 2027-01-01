@@ -532,7 +532,7 @@ rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
     both rated `5` → peak `1076.25 mm/min (14350 Hz)`.
 - [R399] Below the bands, `#res-bands-config` shows, read-only, the tested axis's bands as a value
   ready to paste into that axis's `resonance_bands_mm_per_min` ([C2]):
-  `resonance_bands_mm_per_min: <mean>+-<range> …`, lowest first: `mean` is the band's rating-weighted
+  `resonance_bands_mm_per_min: <mean>±<range> …`, lowest first: `mean` is the band's rating-weighted
   mean feed ([R397]) to `0.01`; `range` covers the band with each edge widened halfway to the
   neighbouring level of the sweep that found (or refined) it (half the local step at the ends of that
   sweep), rounded up to `0.01`, never `0`, and below `mean` so `mean - range > 0`; trailing zeros
@@ -542,7 +542,7 @@ rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
   Overlap: n/a.
   Failure: n/a.
   - [E421] ([R399]): `1000`–`2000` at `5 %` with `1000`, `1050`, `1102.5` rated `3`, `7`, `5` and
-    `2000` rated `2` → `resonance_bands_mm_per_min: 1057.5+-82.5 2000+-10.04` (edges `975`–`1130.07`
+    `2000` rated `2` → `resonance_bands_mm_per_min: 1057.5±82.5 2000±10.04` (edges `975`–`1130.07`
     and `1989.96`–`2010.04`); a single level `15.75` between `15` and `16.54` → `15.75+-0.4`.
 - [R395] Each band has `Refine` (`#res-refine-<n>`): after the `Start` checks ([R386]) it sweeps,
   with the same axis, stroke and time, from the level below the band to the level above it in the

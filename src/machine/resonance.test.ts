@@ -94,16 +94,16 @@ describe('resonance test logic ([R385], [R387], [R388], [R394])', () => {
     const ratings = levels.map(() => 0);
     [ratings[0], ratings[1], ratings[2], ratings[last]] = [3, 7, 5, 2];
     expect(bandsConfigLine([{levels, ratings, first: last, last, stepPct: 5}, {levels, ratings, first: 0, last: 2, stepPct: 5}]))
-        .toBe('resonance_bands_mm_per_min: 1057.5+-82.5 2000+-10.04');
+        .toBe('resonance_bands_mm_per_min: 1057.5±82.5 2000±10.04');
     // a single level in the middle: edges halfway to 15 and 16.54 (15.375 … 16.145)
     expect(bandsConfigLine([{levels: [15, 15.75, 16.54], ratings: [0, 4, 0], first: 1, last: 1, stepPct: 5}]))
-        .toBe('resonance_bands_mm_per_min: 15.75+-0.4');
+        .toBe('resonance_bands_mm_per_min: 15.75±0.4');
     // a one-level sweep: half its step % on each side
     expect(bandsConfigLine([{levels: [100], ratings: [6], first: 0, last: 0, stepPct: 5}]))
-        .toBe('resonance_bands_mm_per_min: 100+-2.5');
+        .toBe('resonance_bands_mm_per_min: 100±2.5');
     // never a range of 0, and mean - range stays above 0
     expect(bandsConfigLine([{levels: [0.02, 1], ratings: [5, 0], first: 0, last: 0, stepPct: 5}]))
-        .toBe('resonance_bands_mm_per_min: 0.02+-0.01');
+        .toBe('resonance_bands_mm_per_min: 0.02±0.01');
   });
 
   test('[E417] [R397] band figures: peak, weighted mean and deviation, FWHM', () => {

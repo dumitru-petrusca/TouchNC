@@ -131,7 +131,7 @@ export function bandsConfigLine(bands: SweptBand[]): string {
     if (mean - range <= 0) range = Math.max(0.01, Math.floor((mean - 0.01) * 100 + 1e-6) / 100);
     return {mean, range};
   }).sort((a, b) => a.mean - b.mean);
-  return `resonance_bands_mm_per_min: ${parts.map(p => `${formatFeed(p.mean)}+-${formatFeed(p.range)}`).join(' ')}`;
+  return `resonance_bands_mm_per_min: ${parts.map(p => `${formatFeed(p.mean)}±${formatFeed(p.range)}`).join(' ')}`;
 }
 
 /** A band's figures in mm/min ([R397]). */

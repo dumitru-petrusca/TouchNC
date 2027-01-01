@@ -1,4 +1,4 @@
-import {alpha, bool, float, group, int, pin, position, select, selectPrefix, SettingAttr, sparse, string} from './settings';
+import {alpha, bandsText, bool, float, group, int, pin, position, select, selectPrefix, SettingAttr, sparse, string} from './settings';
 import {PinCap} from './esp32';
 
 // The FluidNC config.yaml keys TouchNC knows ([R81], [B4]): the names, defaults, ranges, enum values and pin
@@ -152,8 +152,8 @@ let axis = {
   max_travel_mm: float(1000, 0.1, 10000000.0),
   soft_limits: bool(false),
   idle_disable: bool(true),
-  // feed bands (mm/min) the fork's planner keeps out of, e.g. "15.85-17.85 180-200"; not set: none ([R378], [R399])
-  resonance_bands_mm_per_min: sparse(string("", 0, 256)),
+  // feed bands (mm/min) the fork's planner keeps out of, e.g. "16.85+-1 190+-10"; not set: none ([R378], [R399], [R400])
+  resonance_bands_mm_per_min: sparse(bandsText(string("", 0, 256))),
   homing: {
     cycle: int(0, -1, 6),
     allow_single_axis: bool(true),

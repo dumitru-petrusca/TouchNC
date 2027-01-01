@@ -13,6 +13,7 @@
 | [U55] | Settings tab | `#Settings` | [R82], [R83], [R84], [R382] |
 | [U56] | Settings Save / Reload | `Save`, `Reload` | [R81], [R84] |
 | [U57] | ESP32 Pin picker dialog | `Pin` | [R85], [R86] |
+| [U116] | Resonance bands dialog | `#bands-dialog` (`#band-mean-<n>`, `#band-range-<n>`, `#band-remove-<n>`, `#band-add`, `#bands-kept`, `#bands-too-long`, `#bands-cancel`, `#bands-ok`) | [R400] |
 | [U58] | WiFi tab | `#WiFi` | [R87], [R88] |
 | [U59] | Messages sidebar button | `.messagesSidebarBtn` | [R90] |
 | [U60] | Messages drawer / Clear | `Messages`, `Clear` | [R90], [R91] |
@@ -159,9 +160,29 @@
   - [E401] ([R378]): switch a `PWM` spindle to `Huanyang` and save → `Huanyang:` has `poll_ms: 250`
     but no `speed_map`, `min_RPM` or `cw_cmd`; setting `cw_cmd` then writes it.
   - [E422] ([R378], [R380]): each axis group lists `Resonance Bands (mm/min)`
-    (`resonance_bands_mm_per_min`, text, empty by default) after `Idle Disable`; a new axis group is
-    saved without it, and setting `15.85-17.85 180-200` writes
+    (`resonance_bands_mm_per_min`, text edited with [U116] per [R400], empty by default) after
+    `Idle Disable`; a new axis group is saved without it, and setting `15.85-17.85 180-200` writes
     `resonance_bands_mm_per_min: 15.85-17.85 180-200`.
+- [R400] An axis's `Resonance Bands (mm/min)` row shows the value with `±` for `+-` (`16.85±1`) and
+  opens [U116], titled with the
+  axis (`X Resonance Bands (mm/min)`). It lists one row per band of the value ([C2]; `±` and `+-`
+  both read as mean and range): `Band <n>`, a
+  mean field and a `±` range field (numpad, mm/min, rounded to `0.01`) and a remove button;
+  `<lo>-<hi>` bands show as their mean and half width. The footer holds `Add band`, `Cancel` and
+  `Ok`, in that order. `Add band` adds one at twice the highest mean (`100` with none), ± `5 %` of
+  its mean; with no bands it reads `No bands`. `Ok` writes
+  `<mean>+-<range>` bands lowest mean first, separated by spaces (empty with none), and saves as any
+  setting; `Cancel`, `Escape` or a tap outside change nothing.
+  Timing: n/a.
+  Order: n/a.
+  Overlap: bands may overlap; FluidNC merges them.
+  Failure: a mean or range that would put the band at or below `0` mm/min (or above `250000`) is
+  refused and the field keeps its value; words that are not bands are shown (`Kept as written: …`)
+  and written back after the bands; a value longer than `256` characters disables `Ok` with
+  `Too long for FluidNC (at most 256 characters)`.
+  - [E423] ([R400]): `180-200 16.85+-1` → two rows, `190` ± `10` (`180–200 mm/min`) and `16.85` ±
+    `1`; setting band 2 to `16.5` ± `0.754` and `Ok` writes
+    `resonance_bands_mm_per_min: 16.5+-0.75 190+-10`.
 - [R379] Choice settings match `config.yaml` values ignoring case, as FluidNC does;
   `stepping/engine` (`Timed`, `RMT`, `I2S_STATIC`, `I2S_STREAM`) also matches a value starting with
   an option (`RMT_ENGINE` reads as `RMT`). A value matching no option is kept, and an unchanged
@@ -170,9 +191,8 @@
     edits writes the file back unchanged.
 - [R82] [U55] (locked while {ProgramLocked}, [I1]) renders {machineConfig} with filter pills
   (`Configured`, `Board`, `Buses`, `Axes`, `Motors`, `Drivers`, `Homing`, `MPG`, `Spindle`,
-  `Control`, `I/O`), `ONE_OF` group selectors
-  (kinematics, motor drivers, spindle type) that preserve shared setting names across alternatives,
-  and per-group `Reset` buttons.
+  `Control`, `I/O`), `ONE_OF` group selectors (kinematics, motor drivers, spindle type) that
+  preserve shared setting names across alternatives, and per-group `Reset` buttons.
 - [R83] Serializing edits works on a clone of the loaded YAML AST ([T2], [I7], [B3]): unchanged
   lines keep their exact original text, comments, blank lines and EOL (`\r\n`/`\n`); unrecognized
   root sections and keys stay untouched; deleting a node transfers its comments to the next sibling

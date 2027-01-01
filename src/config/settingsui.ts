@@ -13,6 +13,7 @@ import { ConfirmDialog } from '../dialog/confirmdlg';
 import { restartChannel } from '../events/eventbus';
 import { sendHttpRequest } from '../http/http';
 import { pinButton, pinUnsetClass } from './pindialog';
+import { bandsButton } from './bandsdialog';
 import {
   configuredDotClass, configuredPaneClass, defaultPaneClass, disabledLabelClass, filterCountClass, filterGroupClass,
   filterPillClass, resetBtnClass, saveDirtyClass, settingsActionClass, settingsActionsClass, settingsControlClass,
@@ -452,6 +453,15 @@ export class SettingsUI {
         return {row: btn, control: btn, label: lbl};
       },
       string: setting => {
+        if (setting.editor == 'bands') {
+          const btn = bandsButton(setting.name, setting, value => {
+            setting.setValue(value);
+            this.saveSetting(setting);
+          });
+          btn.classList.add(settingsControlClass.name);
+          const lbl = btn.querySelector(`.${numFieldInlineLabelClass.name}`) as HTMLElement;
+          return {row: btn, control: btn, label: lbl};
+        }
         const lbl = fieldLabel(setting.path);
         const input = textInput(setting.path, '', setting.getValue(), (e) => {
           setting.setValue((e.target as HTMLInputElement).value);
