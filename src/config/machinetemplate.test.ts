@@ -225,3 +225,12 @@ test('[E422] [R378] [R380] each axis has resonance_bands_mm_per_min: text, empty
   expect(out).toContain('    resonance_bands_mm_per_min: 15.85-17.85 180-200\n');
 });
 
+
+test('[R377] the Wake-on-LAN MAC is text (not the IP keypad) and is written as typed, with - or :', () => {
+  const mac = template().getSetting('/w5500/wol_mac')!;
+  expect(mac).toBeInstanceOf(StringSetting);
+  expect(mac.getValue()).toBe('');
+  const ms = load('name: x\nw5500:\n  ip: 192.168.2.2\n');
+  ms.get('/w5500/wol_mac')!.setValue('00-1B-21-AA-BB-CC');
+  expect(ms.serializeSettings()).toContain('  wol_mac: 00-1B-21-AA-BB-CC\n');
+});

@@ -1278,8 +1278,10 @@
         {
           "path": "/w5500/wol_mac",
           "name": "Wake-on-LAN MAC",
-          "type": "AlphanumericSetting",
-          "default": ""
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 17
         }
       ]
     },

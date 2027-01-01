@@ -23,6 +23,7 @@
   Covers: [T2], [R81], [R82], [R380], [R381].
   Updated: 2027-01-01: added axes/<a>/resonance_bands_hz (text, sparse) from the FluidNC fork ([R378], [E422])
   Updated: 2027-01-01: renamed axes/<a>/resonance_bands_hz to resonance_bands_mm_per_min (FluidNC fork now takes feed bands in mm/min) ([R378], [E422])
+  Updated: 2027-01-01: w5500/wol_mac is a text setting instead of the IP keypad (a MAC has A-F and : or -) ([R377])
 - [B5] Golden file: ESP32, I2SO and UART pin capability table (109 pins)
   Path: `spec/ref/esp32-pins.json`
   Compare: exact text

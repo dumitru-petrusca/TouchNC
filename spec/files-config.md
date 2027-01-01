@@ -131,7 +131,9 @@
   Failure: read or parse failure logs an error and leaves `Save` disabled ([I6]).
 - [R377] The `w5500` group (the user's FluidNC fork, W5500 Ethernet) has `CS Pin`, `Interrupt Pin`,
   `IP`, `Gateway`, `Netmask` and `Wake-on-LAN MAC` (`wol_mac`, empty by default): the PC's Ethernet
-  MAC that FluidNC wakes once its link first comes up after boot (`$WOL` sends it on demand).
+  MAC that FluidNC wakes once its link first comes up after boot (`$WOL` sends it on demand). It is a
+  text field (the device's keyboard, not the IP keypad), taking the MAC as `getmac` or `ip link` show
+  it: six hex pairs separated by `-` or `:` (`00-1B-21-AA-BB-CC`).
 - [R382] The upstream `ethernet` group exists only in ESP32-S3 firmware (an unknown key raises
   ConfigAlarm on a classic ESP32), so [U55] shows it only when `[ESP800]` reports `# chip:esp32s3`
   (the user's fork reports the chip; [R2]) or the loaded `config.yaml` already has the section.

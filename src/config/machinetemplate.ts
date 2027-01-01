@@ -306,7 +306,8 @@ export let machineTemplate = {
     gateway: alpha("192.168.2.1"),
     netmask: alpha("255.255.255.0"),
     // PC to wake (Wake-on-LAN) when FluidNC boots; $WOL sends it on demand. Empty = off.
-    wol_mac: alpha(""),
+    // Text, not the IP keypad: a MAC has A-F and ':' or '-' (both accepted by the fork) ([R377])
+    wol_mac: string("", 0, 17),
   },
 
   // FluidNC's own SPI Ethernet (ESP32-S3 builds only), next to the fork's w5500 ([R380])
