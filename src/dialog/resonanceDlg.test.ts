@@ -255,7 +255,7 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect((byId('res-chart').children[1] as HTMLElement).style.height).toBe('70%');  // rating vs feed
     expect(text('res-band-stats-1')).toContain('peak 1050 mm/min (14000 Hz), rating 7/10');
     expect(text('res-band-stats-2')).toContain('peak 2000 mm/min (26667 Hz), rating 2/10');
-    expect(text('res-bands-config')).toBe('resonance_bands_mm_per_min: 975-1130.07 1989.96-2010.04');  // [E421] [R399]
+    expect(text('res-bands-config')).toBe('resonance_bands_mm_per_min: 1057.5+-82.5 2000+-10.04');  // [E421] [R399]
 
     btn('res-refine-1').click();  // 1000 … 1157.63 at 1 %
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1000 X-100.000']);
@@ -265,7 +265,7 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     }
     expect(byId('res-bands').querySelector('span')!.textContent).toBe('1030.3\u20131093.69 mm/min (13737\u201314583 Hz)');
     expect(text('res-band-stats-1')).toContain('peak 1061.52 mm/min (14154 Hz), rating 9/10');  // from the refine sweep
-    expect(text('res-bands-config')).toBe('resonance_bands_mm_per_min: 1025.2-1099.16 1989.96-2010.04');
+    expect(text('res-bands-config')).toBe('resonance_bands_mm_per_min: 1061.71+-37.45 2000+-10.04');
 
     btn('res-refine-1').click();  // again: 1020.1 … 1104.62 at 0.2 % ([E416])
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1020.1 X-100.000']);

@@ -71,8 +71,8 @@
     <Idle|MPos:0.000,0.000,0.000|FS:0,0|MPG:1|RPM:300>
     ```
   - `config.yaml` key `axes/<axis>/resonance_bands_mm_per_min`: feed bands in mm/min the planner
-    avoids, `<lo>-<hi>` pairs separated by spaces or commas, decimals allowed (e.g.
-    `15.85-17.85 180-200`), empty by default ([R378], [R399]).
+    avoids, separated by spaces or commas, decimals allowed: canonically `<mean>+-<range>` (e.g.
+    `16.85+-1 190+-10`), `<lo>-<hi>` also accepted (`hi > lo`); empty by default ([R378], [R399]).
   - In MPG mode the `FS:` feed is the measured handwheel feed in mm/min with 2 decimals, averaged
     over about 500 ms, and keeps being reported about 700 ms after the wheel stops so it decays to
     `0` (before, `Idle` always reported `0`): `<Idle|MPos:…|FS:16.42,0|MPG:1>`.

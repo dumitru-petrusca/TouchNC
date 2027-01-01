@@ -88,17 +88,22 @@ describe('resonance test logic ([R385], [R387], [R388], [R394])', () => {
         .toEqual(['1000\u20131102.5 mm/min (13333\u201314700 Hz)', '2000 mm/min (26667 Hz)']);
   });
 
-  test('[E421] [R399] resonance_bands_mm_per_min: edges widened halfway to the neighbouring levels, lo down, hi up to 0.01', () => {
+  test('[E421] [R399] resonance_bands_mm_per_min as <mean>+-<range>: weighted mean, range covering the widened band', () => {
     const levels = feedLevels(1000, 2000, 5);
     const last = levels.length - 1;
-    expect(bandsConfigLine([{levels, first: last, last, stepPct: 5}, {levels, first: 0, last: 2, stepPct: 5}]))
-        .toBe('resonance_bands_mm_per_min: 975-1130.07 1989.96-2010.04');
-    // a single-level band in the middle: never lo-lo
-    expect(bandsConfigLine([{levels: [15, 15.75, 16.54], first: 1, last: 1, stepPct: 5}]))
-        .toBe('resonance_bands_mm_per_min: 15.37-16.15');
+    const ratings = levels.map(() => 0);
+    [ratings[0], ratings[1], ratings[2], ratings[last]] = [3, 7, 5, 2];
+    expect(bandsConfigLine([{levels, ratings, first: last, last, stepPct: 5}, {levels, ratings, first: 0, last: 2, stepPct: 5}]))
+        .toBe('resonance_bands_mm_per_min: 1057.5+-82.5 2000+-10.04');
+    // a single level in the middle: edges halfway to 15 and 16.54 (15.375 … 16.145)
+    expect(bandsConfigLine([{levels: [15, 15.75, 16.54], ratings: [0, 4, 0], first: 1, last: 1, stepPct: 5}]))
+        .toBe('resonance_bands_mm_per_min: 15.75+-0.4');
     // a one-level sweep: half its step % on each side
-    expect(bandsConfigLine([{levels: [100], first: 0, last: 0, stepPct: 5}]))
-        .toBe('resonance_bands_mm_per_min: 97.5-102.5');
+    expect(bandsConfigLine([{levels: [100], ratings: [6], first: 0, last: 0, stepPct: 5}]))
+        .toBe('resonance_bands_mm_per_min: 100+-2.5');
+    // never a range of 0, and mean - range stays above 0
+    expect(bandsConfigLine([{levels: [0.02, 1], ratings: [5, 0], first: 0, last: 0, stepPct: 5}]))
+        .toBe('resonance_bands_mm_per_min: 0.02+-0.01');
   });
 
   test('[E417] [R397] band figures: peak, weighted mean and deviation, FWHM', () => {

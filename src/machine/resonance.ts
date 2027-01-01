@@ -101,24 +101,24 @@ export function bandsOf(ratings: number[]): Band[] {
   return bands;
 }
 
-/** A band in the sweep that found it: its feeds, the band's index range and the sweep's step. */
+/** A band in the sweep that found it: its feeds and ratings, the band's index range and the sweep's step. */
 export interface SweptBand {
   levels: number[]
+  ratings: number[]
   first: number
   last: number
   stepPct: number
 }
 
 /**
- * The bands as a value for the axis's `resonance_bands_mm_per_min` config key ([R399], [C2]):
- * each edge widened halfway to the neighbouring level of its sweep (half the local step at the ends
- * of the sweep), then lo rounded down and hi rounded up to 0.01, so `hi > lo` always (FluidNC rejects
- * `hi <= lo`): `resonance_bands_mm_per_min: 975-1130.07 1989.96-2010.04`.
+ * The bands as a value for the axis's `resonance_bands_mm_per_min` config key, as `<mean>+-<range>`
+ * ([R399], [C2]): the rating-weighted mean feed to 0.01, and a range (rounded up to 0.01, at least
+ * 0.01) that covers the band with each edge widened halfway to the neighbouring level of its sweep
+ * (half the local step at the ends of the sweep), kept below the mean so `mean - range > 0`:
+ * `resonance_bands_mm_per_min: 1057.5+-82.5 2000+-10.04`.
  */
 export function bandsConfigLine(bands: SweptBand[]): string {
-  const down = (f: number) => String(Math.floor(f * 100 + 1e-6) / 100);
-  const up = (f: number) => String(Math.ceil(f * 100 - 1e-6) / 100);
-  const edges = bands.map(({levels, first, last, stepPct}) => {
+  const parts = bands.map(({levels, ratings, first, last, stepPct}) => {
     const f = (k: number) => levels[k];
     // the step beside a level when the sweep has no level on that side (a one-level sweep: its step %)
     const step = (k: number, toward: number) => levels[k + toward] != undefined
@@ -126,9 +126,12 @@ export function bandsConfigLine(bands: SweptBand[]): string {
       : levels[k - toward] != undefined ? Math.abs(f(k) - levels[k - toward]) : f(k) * stepPct / 100;
     const lo = first > 0 ? (f(first - 1) + f(first)) / 2 : f(first) - step(first, 1) / 2;
     const hi = last < levels.length - 1 ? (f(last) + f(last + 1)) / 2 : f(last) + step(last, -1) / 2;
-    return {lo, hi};
-  }).sort((a, b) => a.lo - b.lo);
-  return `resonance_bands_mm_per_min: ${edges.map(e => `${down(e.lo)}-${up(e.hi)}`).join(' ')}`;
+    const mean = roundFeed(bandStats(levels, ratings, first, last).mean);
+    let range = Math.max(0.01, Math.ceil(Math.max(mean - lo, hi - mean) * 100 - 1e-6) / 100);
+    if (mean - range <= 0) range = Math.max(0.01, Math.floor((mean - 0.01) * 100 + 1e-6) / 100);
+    return {mean, range};
+  }).sort((a, b) => a.mean - b.mean);
+  return `resonance_bands_mm_per_min: ${parts.map(p => `${formatFeed(p.mean)}+-${formatFeed(p.range)}`).join(' ')}`;
 }
 
 /** A band's figures in mm/min ([R397]). */
