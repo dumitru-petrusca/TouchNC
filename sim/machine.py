@@ -214,6 +214,7 @@ class Simulator(PhysicalInputs):
             self.tool = 0
             # FluidNC MPGs start unlocked (MPG.h: _locked = false).
             self.mpg_unlocked = sum(1 << i for i in range(3) if self.has_mpg(i))
+            self.mpg_moves = []  # (clock, mm) of recent handwheel clicks, for the FS: feed
             self.soft_reset()
             self.critical = False
             # Protocol.cpp protocol_do_start: unhomed axes (must_home) mean ALARM:14 on power-up.
@@ -269,7 +270,12 @@ class Simulator(PhysicalInputs):
             parts.append(f'Ln:{self.line_now}')
         spindle_on = self.modal['spindle'] != 'M5'
         speed = self.modal['S'] * self.spindle_ovr / 100 if spindle_on else 0
-        parts.append(f'FS:{self.feed_now:.0f},{speed:.0f}')
+        mpg_feed = self.mpg_feed() if not self.feed_now else 0.0
+        if mpg_feed > 0:
+            # the fork reports the measured handwheel feed, 2 decimals, in MPG mode ([C2], [R337])
+            parts.append(f'FS:{mpg_feed:.2f},{speed:.0f}')
+        else:
+            parts.append(f'FS:{self.feed_now:.0f},{speed:.0f}')
         if self.has_synchro():
             parts.append(f'RPM:{self.rpm:.1f}')
             parts.append(f'P:{self.pitch:.3f}')

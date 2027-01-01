@@ -128,14 +128,19 @@ machine; its behaviour follows the FluidNC fork (`my-changes-2`): `Control.cpp`,
   click moves the axis's MPos at once only if the axis has an `mpg` block, its MPG is unlocked
   (`MPG:` bit, `$TL<axis>`, [C2]) and the machine is in MPG mode (`Idle`, `Hold` or a critical
   alarm, with no planned motion); `reverse: true` flips the direction, and a click toward an active
-  limit switch is refused. A refused click answers `{ok: false, error}`, shown in `#notice`.
-  Timing: the MPos change is immediate (no acceleration).
+  limit switch is refused. A refused click answers `{ok: false, error}`, shown in `#notice`. While
+  clicks moved an axis in the last 500 ms, `FS:` reports the handwheel feed with 2 decimals: the
+  distance moved in those 500 ms, per minute ([C2]).
+  Timing: the MPos change is immediate (no acceleration); the feed falls to 0 500 ms after the last
+  click.
   Order: clicks apply in the order they arrive.
   Overlap: clicks never queue behind planned motion; they are refused instead.
   Failure: a multiplier other than 1, 10 or 100 answers 400.
   - [E345] ([R337]): X unlocked and `Idle`: `+` at `×10` three times → X +0.030; after `$TLX` →
     refused `X MPG is locked`; during a `G1` move → refused; `+X` switch on → `+` refused, `−`
     moves; Y without `mpg` → `Y has no MPG`.
+  - [E420] ([R337], [C2]): `+X` at `×100` four times within 500 ms (0.4 mm) → `FS:48.00,0`; 500 ms
+    after the last click → `FS:0,0`.
 - [R338] Connection and faults: `Drop clients` closes every WebSocket. `Reply latency` (0–2000 ms,
   step 50) delays every `/command` reply, HTTP and WebSocket, after the simulator has acted.
   `Reboot` sends the banner, the startup log and `[MSG:WARN: Input pin(s) active on startup:<pins>]`

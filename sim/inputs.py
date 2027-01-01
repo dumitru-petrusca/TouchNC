@@ -23,6 +23,7 @@ PULSE_S = 0.5  # how long a momentary probe/toolsetter "contact now" holds the p
 SEEK_SCALER = 1.1  # Homing.h _seek_scaler: the first approach travels max_travel x 1.1
 MPG_STEP_MM = 0.001  # one handwheel click at x1
 MPG_MULTIPLIERS = (1, 10, 100)
+MPG_FEED_WINDOW_S = 0.5  # the fork averages the handwheel feed over about 500 ms ([C2])
 # Motor.cpp limit pins per switch direction; limit_all_pin serves both.
 LIMIT_PINS = {'-': ('limit_neg_pin', 'limit_all_pin'), '+': ('limit_pos_pin', 'limit_all_pin')}
 JOG_INTO_LIMIT_MM = 2.0  # panel "Jog into limit": the switch trips this far from the start ([R368])
@@ -324,7 +325,14 @@ class PhysicalInputs:
             if (delta > 0 and self.limit_active(AXES[i] + '+')) or (delta < 0 and self.limit_active(AXES[i] + '-')):
                 return False, f'{AXES[i]} is on its {"+" if delta > 0 else "-"} limit'
             self.mpos[i] += delta
+            self.mpg_moves.append((self.clock(), abs(delta)))
             return True, ''
+
+    def mpg_feed(self):
+        """The handwheel feed in mm/min: the distance the clicks moved in the last 500 ms, per minute."""
+        since = self.clock() - MPG_FEED_WINDOW_S
+        self.mpg_moves = [m for m in getattr(self, 'mpg_moves', []) if m[0] > since]
+        return sum(mm for _, mm in self.mpg_moves) / MPG_FEED_WINDOW_S * 60
 
     def lose_position(self):
         """The motion system loses its position (as on power-up): MPos becomes 0, motion stops and,

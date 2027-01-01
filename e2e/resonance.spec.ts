@@ -57,4 +57,22 @@ test.describe('resonance test', () => {
     await ui.locator('#res-close').click();
     await expect(ui.locator('#resonance-dialog')).toBeHidden();
   });
+
+  test('[R398] [E419] [R337] the setup view shows the handwheel feed while X is turned', async ({ui, sim}) => {
+    await ui.locator('.logoTile').click();
+    await ui.locator('[id="Resonance test"]').click();
+    await expect(ui.locator('#res-start')).toBeEnabled();
+    await expect(ui.locator('#res-hw-feed')).toHaveText('\u2014');
+    const click = () => fetch(`${sim.url}/__sim/api/mpg`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({axis: 'X', clicks: 1, multiplier: 100}),
+    });
+    // keep turning until a report carries the feed: 0.1 mm per click
+    await expect.poll(async () => {
+      await click();
+      return ui.locator('#res-hw-feed').textContent();
+    }, {timeout: 5_000}).toMatch(/^\d+(\.\d{1,2})? mm\/min$/);
+    await expect(ui.locator('#res-hw-hz')).toHaveText(/^\d+ Hz$/);
+    await expect(ui.locator('#res-hw-feed')).toHaveText('\u2014', {timeout: 5_000});  // decays once the wheel stops
+  });
 });

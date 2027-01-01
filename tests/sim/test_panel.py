@@ -286,6 +286,18 @@ class MpgTest(SimTestCase):
         self.assertEqual(self.sim.mpg_click('X', -1, 100), (True, ''))
         self.assertAlmostEqual(self.sim.mpos[0], -0.07)
 
+    def test_handwheel_feed_in_fs(self):
+        """[E420] [R337] [C2] FS reports the handwheel feed over the last 500 ms with 2 decimals"""
+        self.assertIn('|FS:0,0|', self.sim.status_report())
+        for t in (0.0, 0.1, 0.2, 0.3):
+            self.clock.now = t
+            self.assertEqual(self.sim.mpg_click('X', 1, 100), (True, ''))
+        self.assertIn('|FS:48.00,0|', self.sim.status_report())
+        self.clock.now = 0.65  # the clicks at 0 and 0.1 s left the window
+        self.assertIn('|FS:24.00,0|', self.sim.status_report())
+        self.clock.now = 0.8
+        self.assertIn('|FS:0,0|', self.sim.status_report())
+
     def test_reverse_and_limits(self):
         """[E345] [R337] reverse flips the direction; no motion into a tripped limit"""
         self.sim.mpg_click('Z', 1, 100)

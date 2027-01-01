@@ -135,6 +135,28 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     btn('res-axis-x').click();
   });
 
+  test('[E419] [R398] the setup view shows the handwheel feed and its step rate while Idle', async () => {
+    await open();
+    expect(text('res-hw-feed')).toBe('\u2014');
+    expect(text('res-hw-hz')).toBe('\u2014');
+    processMachineState('<Idle|MPos:-100,0,0|FS:16.42,0>');
+    expect(text('res-hw-feed')).toBe('16.42 mm/min');
+    expect(text('res-hw-hz')).toBe('219 Hz');
+    processMachineState('<Idle|MPos:-100,0,0|FS:16.5,0>');
+    expect(text('res-hw-feed')).toBe('16.5 mm/min');
+    btn('res-axis-z').click();  // steps/mm 400
+    expect(text('res-hw-hz')).toBe('110 Hz');
+    processMachineState('<Idle|MPos:-100,0,0|FS:16.42,0>');
+    expect(text('res-hw-hz')).toBe('109 Hz');
+    processMachineState('<Idle|MPos:-100,0,0|FS:0,0>');
+    expect(text('res-hw-feed')).toBe('\u2014');
+    expect(text('res-hw-hz')).toBe('\u2014');
+    processMachineState('<Jog|MPos:-100,0,0|FS:500,0>');  // not Idle: a jog feed, not the handwheel
+    expect(text('res-hw-feed')).toBe('\u2014');
+    btn('res-axis-x').click();
+    processMachineState('<Idle|MPos:-100,0,0|FS:0,0>');
+  });
+
   test('[R392] keyboard jogging is blocked while the dialog is open', async () => {
     await open();
     expect(setKeyboardJogBlocked).toHaveBeenLastCalledWith(true);

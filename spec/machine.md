@@ -32,7 +32,7 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U112] | `Resonance test` menu item | `#Resonance test` | [R370], [R383], [R393] |
-| [U113] | Resonance test setup | `#resonance-dialog` (`#res-axis`, `#res-feed-min`, `#res-feed-max`, `#res-step`, `#res-stroke`, `#res-time`, `#res-reason`, `#res-start`) | [R383], [R384], [R385], [R386], [R392], [R393], [R394], [R396] |
+| [U113] | Resonance test setup | `#resonance-dialog` (`#res-axis`, `#res-feed-min`, `#res-feed-max`, `#res-step`, `#res-stroke`, `#res-time`, `#res-reason`, `#res-start`, `#res-handwheel`) | [R383], [R384], [R385], [R386], [R392], [R393], [R394], [R396], [R398] |
 | [U114] | Resonance sweep | `#res-feed`, `#res-hz`, `#res-level`, `#res-rating`, `#res-rate-1`–`#res-rate-10`, `#res-rate-0`, `#res-pause`, `#res-back`, `#res-stop` | [R386], [R387], [R388], [R389], [R390], [R391], [R393] |
 | [U115] | Resonance results | `#res-chart`, `#res-bands`, `#res-band-stats-<n>`, `#res-refine-<n>`, `#res-new` | [R390], [R394], [R395], [R397] |
 
@@ -417,6 +417,18 @@ rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
   - [E406] ([R384]): X `max_rate_mm_per_min: 2000` → `Max feed` is `2000`; choosing Z with `5000` →
     `Max feed` is `3000`; entering `2500` for X is refused; `Min feed` `16.04` is kept as `16`,
     `Step` `0.25` as `0.3`.
+- [R398] [U113] shows a `Handwheel feed` readout (`#res-handwheel`): while {machineState} is `Idle`
+  and the status feed is above 0 (the fork reports the measured MPG feed there, [C2]), the feed
+  (`#res-hw-feed`, `<F> mm/min`, up to 2 decimals) and its step rate for the selected axis
+  (`#res-hw-hz`, `<round(F / 60 × steps_per_mm)> Hz`, exact only when just that axis moves); `—`
+  for each otherwise (feed 0, not `Idle`, or no `steps_per_mm` read yet for the Hz).
+  Timing: updated in place on every status report.
+  Order: n/a.
+  Overlap: shown only on the setup view.
+  Failure: offline, the readout keeps `—` ([I4]).
+  - [E419] ([R398]): X `steps_per_mm: 800`, `Idle` with `FS:16.42,0` → `16.42 mm/min` and `219 Hz`;
+    `FS:16.5,0` → `16.5 mm/min`; `FS:0,0` → `—` and `—`; Z selected with `steps_per_mm: 400` →
+    `109 Hz`.
 - [R385] Feed levels are `Min feed × (1 + Step / 100)^k` mm/min rounded to `0.01` (never to whole
   mm/min) for `k = 0, 1, …` while below `Max feed`, repeats skipped, then `Max feed` itself. At level `F` with stroke `S` and time `T`,
   the axis strokes `s = min(S, F × T / 120)` mm out and back `n = ceil(F × T / (120 × s))` times

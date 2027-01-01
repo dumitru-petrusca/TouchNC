@@ -70,6 +70,9 @@
     ```text
     <Idle|MPos:0.000,0.000,0.000|FS:0,0|MPG:1|RPM:300>
     ```
+  - In MPG mode the `FS:` feed is the measured handwheel feed in mm/min with 2 decimals, averaged
+    over about 500 ms, and keeps being reported about 700 ms after the wheel stops so it decays to
+    `0` (before, `Idle` always reported `0`): `<Idle|MPos:…|FS:16.42,0|MPG:1>`.
   - Tool table commands `$TT`, `$T<n>=<name>,<offset>` (clear with `$T<n>=--,0`; `<name>` max 31
     chars without `,`, `;`, `&`, `#`), and WebSocket responses (`;` separates slots, `,` separates
     `number,name,offsetMm`; real FluidNC `LogStream` appends a second closing `]`, so TouchNC

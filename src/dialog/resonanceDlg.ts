@@ -6,6 +6,7 @@ import {DialogShell, dialogButton} from './dialogShell';
 import {axisNames, currentState, getAxisMachinePosition, refuseIfMotionBlocked} from '../machine/machine';
 import {setKeyboardJogBlocked} from '../machine/jogPanel';
 import {connectionChannel, StatusReportEvent, statusReportChannel} from '../events/eventbus';
+import {isOffline} from '../http/connection';
 import {
   AxisSettings, Band, bandsOf, bandStats, feedLevels, formatBand, formatFeed, formatStats, LevelPlan, levelPlan,
   readAxisSettings, refineStepPct, ResonanceSetup, ResonanceSweep, startBlockReason, stepRateHz, stoppedMessage,
@@ -55,8 +56,11 @@ export class ResonanceDialog {
   private refining?: ResultBand
   private refineStep = 1
   private stopReason?: string
+  private hwFeedEl?: HTMLElement
+  private hwHzEl?: HTMLElement
   private readonly onStatus = (e: StatusReportEvent) => {
-    if (this.view == 'setup' && (e.nameChanged() || e.pinsChanged() || e.positionChanged())) this.render();
+    if (this.view != 'setup') return;
+    if (e.nameChanged() || e.pinsChanged()) this.render(); else this.updateHandwheel();
   }
   private readonly onConnection = () => {
     if (this.view == 'setup') this.render();
@@ -179,6 +183,15 @@ export class ResonanceDialog {
       this.field('res-stroke', 'Stroke', session.stroke, 'mm', 1, 100, v => session.stroke = v),
       this.field('res-time', 'Time per feed', session.timeS, 's', 1, 10, v => session.timeS = v),
     ]);
+    this.hwFeedEl = element('div', 'res-hw-feed', hwFeedClass, '\u2014');
+    this.hwHzEl = element('div', 'res-hw-hz', hwHzClass, '\u2014');
+    const handwheel = panel('res-handwheel', hwClass, [
+      element('div', '', hwLabelClass, 'Handwheel feed'),
+      this.hwFeedEl,
+      this.hwHzEl,
+      element('div', '', hwLabelClass, `Hz exact when only ${session.axis.toUpperCase()} moves`),
+    ]);
+    this.updateHandwheel();
     const reason = this.reason();
     const start = dialogButton('res-start', 'Start', () => this.start(), 'primary');
     start.disabled = !!reason;
@@ -186,9 +199,22 @@ export class ResonanceDialog {
     this.body.replaceChildren(
         axes,
         fields,
+        handwheel,
         element('div', 'res-reason', reasonClass, reason ?? ''),
         panel('', actionsClass, [close, start]),
     );
+  }
+
+  /**
+   * The momentary handwheel feed ([R398]): in `Idle` the fork reports the measured MPG feed in `FS:`
+   * ([C2]); `—` when it is 0, when not `Idle`, or (for the Hz) before the axis's steps/mm are read.
+   */
+  private updateHandwheel() {
+    if (!this.hwFeedEl || !this.hwHzEl) return;
+    const feed = !isOffline() && currentState.name == 'Idle' ? currentState.feedRate : 0;
+    const spm = this.axisSettings()?.stepsPerMm;
+    this.hwFeedEl.textContent = feed > 0 ? `${formatFeed(feed)} mm/min` : '\u2014';
+    this.hwHzEl.textContent = feed > 0 && spm ? `${stepRateHz(feed, spm)} Hz` : '\u2014';
   }
 
   private start() {
@@ -383,6 +409,38 @@ const reasonClass = cssClass("resonanceReason", css`
   min-height: 1.4em;
   font-size: var(--text-sm);
   color: var(--warning);
+`);
+
+const hwClass = cssClass("resonanceHandwheel", css`
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  grid-template-rows: auto auto;
+  align-items: baseline;
+  column-gap: 16px;
+  padding: 8px 4px;
+  border-top: 1px solid var(--card-border);
+  & > :nth-child(1) { grid-column: 1; grid-row: 1; }
+  & > :nth-child(2) { grid-column: 2; grid-row: 1 / span 2; }
+  & > :nth-child(3) { grid-column: 3; grid-row: 1; }
+  & > :nth-child(4) { grid-column: 3; grid-row: 2; }
+`);
+
+const hwLabelClass = cssClass("resonanceHandwheelLabel", css`
+  font-size: var(--text-xs);
+  opacity: 0.7;
+`);
+
+const hwFeedClass = cssClass("resonanceHandwheelFeed", css`
+  font-size: 3.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+`);
+
+const hwHzClass = cssClass("resonanceHandwheelHz", css`
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 `);
 
 const actionsClass = cssClass("resonanceActions", css`
