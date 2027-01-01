@@ -15,7 +15,7 @@ import {ConnectionStatus, setConnectionStatus} from '../http/connection';
 import {messages} from '../messages/messages';
 import {processMachineState} from './machine';
 import {
-  abortReasonFor, bandsOf, bandStats, feedLevels, formatStats, formatBand, formatFeed, levelLines, levelPlan, readAxisSettings,
+  abortReasonFor, bandsConfigLine, bandsOf, bandStats, feedLevels, formatStats, formatBand, formatFeed, levelLines, levelPlan, readAxisSettings,
   refineStepPct, ResonanceSweep, startBlockReason, stepRateHz,
 } from './resonance';
 import {State} from '../events/eventbus';
@@ -86,6 +86,12 @@ describe('resonance test logic ([R385], [R387], [R388], [R394])', () => {
     expect(bands).toEqual([{first: 0, last: 2}, {first: levels.length - 1, last: levels.length - 1}]);
     expect(bands.map(b => formatBand(levels[b.first], levels[b.last], 800)))
         .toEqual(['1000\u20131102.5 mm/min (13333\u201314700 Hz)', '2000 mm/min (26667 Hz)']);
+  });
+
+  test('[E421] [R399] the bands as a resonance_bands_hz value: Hz edges, lo rounded down, hi rounded up', () => {
+    expect(bandsConfigLine([{lo: 2000, hi: 2000}, {lo: 1000, hi: 1102.5}], 800))
+        .toBe('resonance_bands_hz: 13333-14700 26666-26667');
+    expect(bandsConfigLine([{lo: 9.9, hi: 11.2}], 800)).toBe('resonance_bands_hz: 132-150');
   });
 
   test('[E417] [R397] band figures: peak, weighted mean and deviation, FWHM', () => {

@@ -6,7 +6,7 @@ import * as path from 'path';
 import {MachineSettings} from './machinesettings';
 import {
   AlphanumericSetting, BooleanSetting, FloatSetting, IntegerSetting, PinSetting, SelectSetting, Setting, SettingAttr,
-  SettingGroup, StringSetting,
+  SettingGroup, settingName, StringSetting,
 } from './settings';
 import {esp32, NO_PIN_TEXT, PinCap} from './esp32';
 
@@ -205,3 +205,23 @@ test('[E401] [R378] a newly chosen group leaves out keys whose FluidNC default d
   expect(out).toContain('  idle_ms: 100\n');
   expect(out).not.toContain('engine');
 });
+
+test('[E422] [R378] [R380] each axis has resonance_bands_hz: text, empty by default, written only once set', () => {
+  const root = template();
+  const keys = root.getGroup('/axes/x')!.settings.map(s => s.path);
+  expect(keys.indexOf('/axes/x/resonance_bands_hz')).toBe(keys.indexOf('/axes/x/idle_disable') + 1);
+  const bands = root.getSetting('/axes/x/resonance_bands_hz')!;
+  expect(bands).toBeInstanceOf(StringSetting);
+  expect(bands.getValue()).toBe('');
+  expect(bands.name).toBe('Resonance Bands (Hz)');
+  expect(settingName('/axes/x/resonance_bands_hz')).toBe('Resonance Bands (Hz)');
+  const ms = load('name: x\n');
+  ms.get('/axes/x/steps_per_mm')!.setValue(800);
+  let out = ms.serializeSettings();
+  expect(out).toContain('steps_per_mm: 800');
+  expect(out).not.toContain('resonance_bands_hz');
+  ms.get('/axes/x/resonance_bands_hz')!.setValue('132-149 1380-1620');
+  out = ms.serializeSettings();
+  expect(out).toContain('    resonance_bands_hz: 132-149 1380-1620\n');
+});
+

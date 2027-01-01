@@ -8,7 +8,7 @@ import {setKeyboardJogBlocked} from '../machine/jogPanel';
 import {connectionChannel, StatusReportEvent, statusReportChannel} from '../events/eventbus';
 import {isOffline} from '../http/connection';
 import {
-  AxisSettings, Band, bandsOf, bandStats, feedLevels, formatBand, formatFeed, formatStats, LevelPlan, levelPlan,
+  AxisSettings, Band, bandsConfigLine, bandsOf, bandStats, feedLevels, formatBand, formatFeed, formatStats, LevelPlan, levelPlan,
   readAxisSettings, refineStepPct, ResonanceSetup, ResonanceSweep, startBlockReason, stepRateHz, stoppedMessage,
 } from '../machine/resonance';
 
@@ -348,11 +348,16 @@ export class ResonanceDialog {
         dialogButton(`res-refine-${i + 1}`, 'Refine', () => this.refine(b)),
       ]))
       : [element('div', '', bandTextClass, 'No feeds rated')];
+    // ready to paste into the axis's resonance_bands_hz; display only ([R399])
+    const config = this.bands.length && spm
+      ? [element('div', 'res-bands-config', bandsConfigClass, bandsConfigLine(this.bands, spm))]
+      : [];
     const header = this.stopReason ? [element('div', 'res-stopped', reasonClass, stoppedMessage(this.stopReason))] : [];
     this.body.replaceChildren(
         ...header,
         chart,
         panel('res-bands', bandsClass, rows),
+        ...config,
         panel('', actionsClass, [
           dialogButton('res-close', 'Close', () => this.shell.close()),
           dialogButton('res-new', 'New test', () => {
@@ -573,6 +578,17 @@ const bandRowClass = cssClass("resonanceBandRow", css`
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+`);
+
+const bandsConfigClass = cssClass("resonanceBandsConfig", css`
+  font-family: monospace;
+  font-size: var(--text-sm);
+  user-select: all;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  overflow-x: auto;
+  white-space: nowrap;
 `);
 
 const bandInfoClass = cssClass("resonanceBandInfo", css`

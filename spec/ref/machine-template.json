@@ -1988,6 +1988,15 @@
           "name": "Idle Disable",
           "type": "bool",
           "default": true
+        },
+        {
+          "path": "/axes/x/resonance_bands_hz",
+          "name": "Resonance Bands (Hz)",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256,
+          "sparse": true
         }
       ]
     },
@@ -5548,6 +5557,15 @@
           "name": "Idle Disable",
           "type": "bool",
           "default": true
+        },
+        {
+          "path": "/axes/y/resonance_bands_hz",
+          "name": "Resonance Bands (Hz)",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256,
+          "sparse": true
         }
       ]
     },
@@ -9108,6 +9126,15 @@
           "name": "Idle Disable",
           "type": "bool",
           "default": true
+        },
+        {
+          "path": "/axes/z/resonance_bands_hz",
+          "name": "Resonance Bands (Hz)",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256,
+          "sparse": true
         }
       ]
     },
@@ -12668,6 +12695,15 @@
           "name": "Idle Disable",
           "type": "bool",
           "default": true
+        },
+        {
+          "path": "/axes/a/resonance_bands_hz",
+          "name": "Resonance Bands (Hz)",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256,
+          "sparse": true
         }
       ]
     },
@@ -16228,6 +16264,15 @@
           "name": "Idle Disable",
           "type": "bool",
           "default": true
+        },
+        {
+          "path": "/axes/b/resonance_bands_hz",
+          "name": "Resonance Bands (Hz)",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256,
+          "sparse": true
         }
       ]
     },
@@ -19788,6 +19833,15 @@
           "name": "Idle Disable",
           "type": "bool",
           "default": true
+        },
+        {
+          "path": "/axes/c/resonance_bands_hz",
+          "name": "Resonance Bands (Hz)",
+          "type": "string",
+          "default": "",
+          "minLen": 0,
+          "maxLen": 256,
+          "sparse": true
         }
       ]
     },

@@ -201,10 +201,11 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect(cancels()).toBe(1);
     expect(byId('resonance-dialog')).not.toBeNull();
     expect(text('res-bands')).toBe('No feeds rated');
+    expect(byId('res-bands-config')).toBeNull();
     expect(byId('res-chart').children).toHaveLength(1);  // only the swept level ([R394])
   });
 
-  test('[E413] [E414] [E416] [R394] [R395] [R397] results chart the ratings and list the bands with figures; Refine narrows a band again and again or tags it not confirmed', async () => {
+  test('[E413] [E414] [E416] [E421] [R394] [R395] [R397] [R399] results chart the ratings and list the bands with figures; Refine narrows a band again and again or tags it not confirmed', async () => {
     await open();
     enter('res-feed-min', '1000');
     enter('res-feed-max', '2000');
@@ -221,6 +222,7 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect((byId('res-chart').children[1] as HTMLElement).style.height).toBe('70%');  // rating vs feed
     expect(text('res-band-stats-1')).toContain('peak 1050 mm/min (14000 Hz), rating 7/10');
     expect(text('res-band-stats-2')).toContain('peak 2000 mm/min (26667 Hz), rating 2/10');
+    expect(text('res-bands-config')).toBe('resonance_bands_hz: 13333-14700 26666-26667');  // [E421] [R399]
 
     btn('res-refine-1').click();  // 1000 … 1157.63 at 1 %
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1000 X-100.000']);
@@ -230,6 +232,7 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     }
     expect(byId('res-bands').querySelector('span')!.textContent).toBe('1030.3\u20131093.69 mm/min (13737\u201314583 Hz)');
     expect(text('res-band-stats-1')).toContain('peak 1061.52 mm/min (14154 Hz), rating 9/10');  // from the refine sweep
+    expect(text('res-bands-config')).toBe('resonance_bands_hz: 13737-14583 26666-26667');
 
     btn('res-refine-1').click();  // again: 1020.1 … 1104.62 at 0.2 % ([E416])
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1020.1 X-100.000']);

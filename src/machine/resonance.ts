@@ -101,6 +101,17 @@ export function bandsOf(ratings: number[]): Band[] {
   return bands;
 }
 
+/**
+ * The bands as a value for the axis's `resonance_bands_hz` config key ([R399], [C2]):
+ * `resonance_bands_hz: 13333-14700 26666-26667`, edges in Hz, lo rounded down and hi rounded up.
+ */
+export function bandsConfigLine(bands: {lo: number, hi: number}[], stepsPerMm: number): string {
+  const hz = (f: number) => f / 60 * stepsPerMm;
+  const pairs = [...bands].sort((a, b) => a.lo - b.lo)
+      .map(b => `${Math.floor(hz(b.lo) + 1e-9)}-${Math.ceil(hz(b.hi) - 1e-9)}`);
+  return `resonance_bands_hz: ${pairs.join(' ')}`;
+}
+
 /** A band's figures in mm/min ([R397]). */
 export interface BandStats {
   peakRating: number

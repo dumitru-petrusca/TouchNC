@@ -153,10 +153,14 @@
     `/spi/mosi_pin` does not.
 - [R378] Saving a group new to `config.yaml` writes all its keys but those whose FluidNC default
   depends on the board or type or means "not set": `stepping/engine`, every spindle's `speed_map`, a
-  TMC SPI driver's `stallguard_seek` and the Modbus VFD overrides (`safety_polling`, `model`,
-  `min_RPM`, `max_RPM`, `*_cmd`). These are written only once set by the user or in the file.
+  TMC SPI driver's `stallguard_seek`, the Modbus VFD overrides (`safety_polling`, `model`,
+  `min_RPM`, `max_RPM`, `*_cmd`) and an axis's `resonance_bands_hz` ([C2]). These are written only
+  once set by the user or in the file.
   - [E401] ([R378]): switch a `PWM` spindle to `Huanyang` and save → `Huanyang:` has `poll_ms: 250`
     but no `speed_map`, `min_RPM` or `cw_cmd`; setting `cw_cmd` then writes it.
+  - [E422] ([R378], [R380]): each axis group lists `Resonance Bands (Hz)` (`resonance_bands_hz`,
+    text, empty by default) after `Idle Disable`; a new axis group is saved without it, and setting
+    `132-149 1380-1620` writes `resonance_bands_hz: 132-149 1380-1620`.
 - [R379] Choice settings match `config.yaml` values ignoring case, as FluidNC does;
   `stepping/engine` (`Timed`, `RMT`, `I2S_STATIC`, `I2S_STREAM`) also matches a value starting with
   an option (`RMT_ENGINE` reads as `RMT`). A value matching no option is kept, and an unchanged

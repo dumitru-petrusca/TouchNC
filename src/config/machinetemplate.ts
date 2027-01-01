@@ -152,6 +152,8 @@ let axis = {
   max_travel_mm: float(1000, 0.1, 10000000.0),
   soft_limits: bool(false),
   idle_disable: bool(true),
+  // step-rate bands (steps/s) the fork's planner keeps out of, e.g. "132-149 1380-1620"; not set: none ([R378], [R399])
+  resonance_bands_hz: sparse(string("", 0, 256)),
   homing: {
     cycle: int(0, -1, 6),
     allow_single_axis: bool(true),

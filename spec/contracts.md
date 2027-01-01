@@ -70,6 +70,9 @@
     ```text
     <Idle|MPos:0.000,0.000,0.000|FS:0,0|MPG:1|RPM:300>
     ```
+  - `config.yaml` key `axes/<axis>/resonance_bands_hz`: step-rate bands in steps/s the planner
+    avoids, `<lo>-<hi>` pairs separated by spaces or commas (e.g. `132-149 1380-1620`), empty by
+    default ([R378], [R399]).
   - In MPG mode the `FS:` feed is the measured handwheel feed in mm/min with 2 decimals, averaged
     over about 500 ms, and keeps being reported about 700 ms after the wheel stops so it decays to
     `0` (before, `Idle` always reported `0`): `<Idle|MPos:…|FS:16.42,0|MPG:1>`.

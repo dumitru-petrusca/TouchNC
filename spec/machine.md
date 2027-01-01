@@ -34,7 +34,7 @@
 | [U112] | `Resonance test` menu item | `#Resonance test` | [R370], [R383], [R393] |
 | [U113] | Resonance test setup | `#resonance-dialog` (`#res-axis`, `#res-feed-min`, `#res-feed-max`, `#res-step`, `#res-stroke`, `#res-time`, `#res-reason`, `#res-start`, `#res-handwheel`) | [R383], [R384], [R385], [R386], [R392], [R393], [R394], [R396], [R398] |
 | [U114] | Resonance sweep | `#res-feed`, `#res-hz`, `#res-level`, `#res-rating`, `#res-rate-1`–`#res-rate-10`, `#res-rate-0`, `#res-pause`, `#res-back`, `#res-stop` | [R386], [R387], [R388], [R389], [R390], [R391], [R393] |
-| [U115] | Resonance results | `#res-chart`, `#res-bands`, `#res-band-stats-<n>`, `#res-refine-<n>`, `#res-new` | [R390], [R394], [R395], [R397] |
+| [U115] | Resonance results | `#res-chart`, `#res-bands`, `#res-band-stats-<n>`, `#res-bands-config`, `#res-refine-<n>`, `#res-new` | [R390], [R394], [R395], [R397], [R399] |
 
 ## Behavior
 ### Status, positions and modal state
@@ -526,6 +526,17 @@ rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
     `peak 1102.5 mm/min (14700 Hz), rating 6/10 · mean 1112.13 ± 37.15 mm/min (14828 ± 495 Hz) ·
     FWHM 108.98 mm/min (1453 Hz)` (half-peak points `1063.13` and `1172.1`); `1050` and `1102.5`
     both rated `5` → peak `1076.25 mm/min (14350 Hz)`.
+- [R399] Below the bands, `#res-bands-config` shows, read-only, the tested axis's bands as a value
+  ready to paste into that axis's `resonance_bands_hz` ([C2]):
+  `resonance_bands_hz: <lo>-<hi> <lo>-<hi> …`, lowest first, each band's edges in Hz as integers
+  (`lo` rounded down, `hi` rounded up). TouchNC writes nothing ([X10]); without bands or before the
+  axis's `steps_per_mm` is read the line is not shown.
+  Timing: rebuilt whenever the results are shown.
+  Order: n/a.
+  Overlap: n/a.
+  Failure: n/a.
+  - [E421] ([R399]): `steps_per_mm: 800`, bands `1000–1102.5` and `2000` mm/min →
+    `resonance_bands_hz: 13333-14700 26666-26667`.
 - [R395] Each band has `Refine` (`#res-refine-<n>`): after the `Start` checks ([R386]) it sweeps,
   with the same axis, stroke and time, from the level below the band to the level above it in the
   sweep that found the band, at a fifth of that sweep's step (at least `0.1 %`). The band then spans

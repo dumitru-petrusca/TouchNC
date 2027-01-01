@@ -16,11 +16,12 @@
   Path: `src/config/testdata/sixpack_tmc.edited.yaml`
   Compare: exact text
   Covers: [T2], [I7], [R83], [E27].
-- [B4] Golden file: FluidNC `config.yaml` machine template schema (71 groups, 2717 settings),
+- [B4] Golden file: FluidNC `config.yaml` machine template schema (71 groups, 2723 settings),
   checked by `src/config/machinetemplate.test.ts`
   Path: `spec/ref/machine-template.json`
   Compare: exact text
   Covers: [T2], [R81], [R82], [R380], [R381].
+  Updated: 2027-01-01: added axes/<a>/resonance_bands_hz (text, sparse) from the FluidNC fork ([R378], [E422])
 - [B5] Golden file: ESP32, I2SO and UART pin capability table (109 pins)
   Path: `spec/ref/esp32-pins.json`
   Compare: exact text
