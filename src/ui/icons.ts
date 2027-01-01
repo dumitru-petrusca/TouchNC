@@ -70,6 +70,7 @@ export enum Icon {
   info,
   pins,
   log,
+  moon,
 }
 
 export const iconList = new Map<Icon, string>([
@@ -137,6 +138,8 @@ const strokeIconList = new Map<Icon, { stroke: string, fill?: string }>([
   [Icon.info, {stroke: "M480 -820 a340 340 0 1 0 0.1 0 Z M480 -500 V-300", fill: "M432 -630 a48 48 0 1 0 96 0 a48 48 0 1 0 -96 0 Z"}],
   [Icon.pins, {stroke: "M310 -790 H650 V-170 H310 Z M310 -660 H160 M310 -480 H160 M310 -300 H160 M650 -660 H800 M650 -480 H800 M650 -300 H800"}],
   [Icon.log, {stroke: "M270 -860 H690 V-100 H270 Z M370 -700 H590 M370 -560 H590 M370 -420 H590 M370 -280 H500"}],
+  // crescent moon: Sleep computer ([R401])
+  [Icon.moon, {stroke: "M780 -380 A320 320 0 1 1 460 -820 A250 250 0 0 0 780 -380 Z"}],
   [Icon.viewTop, {stroke: "M480 -860 L810 -670 L810 -290 L480 -100 L150 -290 L150 -670 ZM150 -670 L480 -480 L810 -670 M480 -480 V-100", fill: "M480 -860 L810 -670 L480 -480 L150 -670 Z"}],
   [Icon.viewFront, {stroke: "M190 -770 H770 V-190 H190 Z", fill: "M190 -770 H770 V-190 H190 Z"}],
   [Icon.viewLeft, {stroke: "M480 -860 L810 -670 L810 -290 L480 -100 L150 -290 L150 -670 ZM150 -670 L480 -480 L810 -670 M480 -480 V-100", fill: "M150 -670 L480 -480 L480 -100 L150 -290 Z"}],

@@ -79,6 +79,11 @@ contextBridge.exposeInMainWorld('touchncPhoneCapture', {
   },
 });
 
+// Sleep computer ([R401], [C3]): suspends the computer (sleep, not hibernate).
+contextBridge.exposeInMainWorld('touchncSystem', {
+  sleep: () => ipcRenderer.invoke('system:sleep'),
+});
+
 // contextBridge.exposeInMainWorld('electron', {
 //   downloadFile: (url) => ipcRenderer.invoke('download-file', url),
 // });

@@ -88,7 +88,7 @@ describe('nav bar', () => {
       for (const t of ['Stop program', 'Calculator', 'Status', 'Pins', 'Flight Log', 'Files', 'Homing', 'Restart']) {
         expect(menuItem(t)).not.toBeNull();
       }
-      expect(byId('dropdownmenu-content').querySelectorAll('[role=menuitem]')).toHaveLength(10);
+      expect(byId('dropdownmenu-content').querySelectorAll('[role=menuitem]')).toHaveLength(11);
       expect(byId('tool').textContent).toBe('T0');
       expect(document.getElementById('plane')).toBeNull();  // [R19] no plane label
       expect(byId('units').textContent).toBe('mm');
@@ -102,7 +102,7 @@ describe('nav bar', () => {
       expect(byId('fullscreen').title).toBe('Toggle Fullscreen');
     });
 
-    test('[E390] [R370] [U8] rows are grouped Machine / Files & tools / Diagnostics with icons and the old element IDs', () => {
+    test('[E390] [R370] [U8] rows are grouped Machine / Files & tools / Diagnostics / System with icons and the old element IDs', () => {
       toggleMenu();
       const menu = byId('dropdownmenu-content');
       expect(menu.getAttribute('role')).toBe('menu');
@@ -112,9 +112,11 @@ describe('nav bar', () => {
         rows: Array.from(g.querySelectorAll('[role=menuitem]')).map(r => `${r.id}=${r.textContent}`),
       }));
       expect(layout).toEqual([
-        {header: 'Machine', rows: ['Homing=Home all', 'Resonance test=Resonance test', 'Stop program=Stop program', 'Restart=Restart FluidNC']},
+        {header: 'Machine', rows: ['Homing=Home all', 'Stop program=Stop program']},
         {header: 'Files & tools', rows: ['Files=Files', 'Calculator=Calculator']},
-        {header: 'Diagnostics', rows: ['Status=Status', 'Pins=Pins', 'Flight Log=Flight Log', 'Sim panel=Sim panel']},
+        {header: 'Diagnostics', rows: ['Status=Status', 'Pins=Pins', 'Flight Log=Flight Log', 'Resonance test=Resonance test', 'Sim panel=Sim panel']},
+        // Sleep computer only in the Electron app ([R401]); Restart FluidNC always last
+        {header: 'System', rows: ['Sleep computer=Sleep computer', 'Restart=Restart FluidNC']},
       ]);
       for (const g of groups) {
         const header = g.querySelector('.menuGroupHeader') as HTMLElement;
@@ -153,7 +155,7 @@ describe('nav bar', () => {
       }
     });
 
-    test('[R383] [U112] Resonance test is in the Machine group on a Mill, enabled only while Idle with motion allowed', () => {
+    test('[R383] [U112] Resonance test is in the Diagnostics group on a Mill, enabled only while Idle with motion allowed', () => {
       setConnectionStatus(ConnectionStatus.CONNECTED);
       toggleMenu();
       const item = menuItem('Resonance test') as HTMLButtonElement;
@@ -197,14 +199,14 @@ describe('nav bar', () => {
       const key = (k: string) => menu.dispatchEvent(new KeyboardEvent('keydown', {key: k, bubbles: true}));
       key('Home');
       expect(document.activeElement!.id).toBe('Homing');
-      key('ArrowDown');
-      expect(document.activeElement!.id).toBe('Resonance test');
       key('ArrowDown');  // Stop program is disabled: skipped
+      expect(document.activeElement!.id).toBe('Files');
+      key('ArrowUp');
+      expect(document.activeElement!.id).toBe('Homing');
+      key('ArrowUp');  // wraps to the last visible row: Restart FluidNC
       expect(document.activeElement!.id).toBe('Restart');
-      key('ArrowUp');
-      key('ArrowUp');
-      key('ArrowUp');  // wraps to the last visible row (Sim panel is hidden off the simulator)
-      expect(document.activeElement!.id).toBe('Flight Log');
+      key('ArrowUp');  // Sleep computer and Sim panel are hidden here
+      expect(document.activeElement!.id).toBe('Resonance test');
       document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
       expect(menu.style.display).toBe('none');
       expect(document.activeElement).toBe(document.querySelector('.logoTile'));
@@ -290,6 +292,37 @@ describe('nav bar', () => {
       toggleMenu();
       menuItem('Homing').click();
       expect(sentWithStatus()).toEqual(['$H']);
+    });
+
+    test('[E424] [R401] Sleep computer shows only in the Electron app, asks, and is refused while the machine moves', async () => {
+      const visible = () => menuItem('Sleep computer').style.display != 'none';
+      const sleep = jest.fn(() => Promise.resolve({ok: true}));
+      try {
+        setConnectionStatus(ConnectionStatus.CONNECTED);
+        processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+        toggleMenu();
+        expect(visible()).toBe(false);  // a browser: no bridge
+        toggleMenu();
+        (window as any).touchncSystem = {sleep};
+        toggleMenu();
+        expect(visible()).toBe(true);
+        menuItem('Sleep computer').click();
+        const calls = (ConfirmDialog as jest.Mock).mock.calls;
+        const [text, action, opts] = calls[calls.length - 1];
+        expect(text).toBe('Put the computer to sleep? Touch the screen or press a key to wake it.');
+        expect(opts).toEqual(expect.objectContaining({title: 'Sleep computer', confirmLabel: 'Sleep'}));
+        action();
+        expect(sleep).toHaveBeenCalledTimes(1);
+        processMachineState('<Jog|MPos:0,0,0|FS:100,0>');
+        toggleMenu();
+        expect((menuItem('Sleep computer') as HTMLButtonElement).disabled).toBe(true);
+        expect(menuItem('Sleep computer').title).toBe('Machine is moving');
+        action();  // confirmed after the machine started moving: nothing
+        expect(sleep).toHaveBeenCalledTimes(1);
+      } finally {
+        delete (window as any).touchncSystem;
+        processMachineState('<Idle|MPos:0,0,0|FS:0,0>');
+      }
     });
 
     test('[E330] [E331] [R330] [R32] Sim panel shows only while connected to the simulator and opens its window', () => {

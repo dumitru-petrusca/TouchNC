@@ -207,3 +207,6 @@
 - [M95] `"Resonance test stopped: <reason>"` with `<reason>` one of `connection lost`, `alarm`,
   `door open`, `feed hold`, `E-Stop or fault input`, `machine state <state>`, `FluidNC error <text>`
   (warning log and results header; [R391])
+- [M96] Sleep computer ([R401]): confirmation `"Put the computer to sleep? Touch the screen or press a
+  key to wake it."` (title `Sleep computer`); disabled reason `"Machine is moving"`; error log
+  `"Cannot put the computer to sleep: <error>"`.

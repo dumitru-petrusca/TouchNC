@@ -122,7 +122,10 @@
     `convertImageToJpeg` (`cam:convert-image-jpeg`, [R269]) converts HEIC/HEIF photo bytes to ≤1536
     px JPEG via macOS `/usr/bin/sips` using temporary files in `os.tmpdir()` cleaned up in `finally`
     (returning `{ok: false}` on non-macOS or error). The phone capture receiver and its
-    `window.touchncPhoneCapture` bridge are [C9]. No general file-write or delete IPC is exposed. A
+    `window.touchncPhoneCapture` bridge are [C9]. `window.touchncSystem.sleep()` (IPC `system:sleep`,
+    TouchNC window only, [R401]) suspends the computer: Windows `SetSuspendState('Suspend')` via
+    PowerShell (never hibernate), macOS `pmset sleepnow`, Linux `systemctl suspend`; it returns `{ok}`
+    or `{ok: false, error}`. No general file-write or delete IPC is exposed. A
     registered path survives in the session metadata, with the STEP file's last known content hash
     and pending save (`stepKnown`, `stepPending`, [R252]) (`cam:save-session` keeps a local
     `sourcePath` and `planPath` only when registered; `cam:load-session` registers it again). On

@@ -10,6 +10,7 @@ import planFile from './planFile.cjs';
 import moveFile from './moveFile.cjs';
 import phoneCaptureServer from './phoneCapture.cjs';
 import simPanelWindow from './simPanelWindow.cjs';
+import systemSleep from './systemSleep.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -88,6 +89,8 @@ app.whenReady().then(() => {
   const handleFile = (channel, run) => ipcMain.handle(channel, (event, req) =>
     isCamFrame(event) ? run(req) : {ok: false, error: 'Not the TouchNC application'});
   handleFile('cam:read-plan', stepPath => planFiles.read(stepPath));
+  // Sleep computer ([R401], [C3]): only the TouchNC window may put the computer to sleep
+  handleFile('system:sleep', () => systemSleep.sleepComputer());
   handleFile('cam:write-plan', req => planFiles.write(req?.path, req?.text, req?.expected));
   handleFile('cam:write-step', req => stepFiles.write(req?.path, req?.bytes, req?.expected));
 

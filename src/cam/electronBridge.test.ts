@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 /** The Electron main process (main.js) and preload bridge (preload.js) ([C3]). */
-test('[C3] [R140] [R143] [R240] [R252] [R267] [R269] Electron exposes only plan files and the edit block of granted STEP files to the TouchNC window and saves before the window closes', () => {
+test('[C3] [R140] [R143] [R240] [R252] [R267] [R269] [R401] Electron exposes only plan files and the edit block of granted STEP files to the TouchNC window and saves before the window closes', () => {
   const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
   const preload = fs.readFileSync(path.join(__dirname, '../../preload.js'), 'utf8');
   // the path comes from the File object in preload (webUtils), never from page code
@@ -27,7 +27,10 @@ test('[C3] [R140] [R143] [R240] [R252] [R267] [R269] Electron exposes only plan 
   expect(handlers).toEqual(['cam:clear-session', 'cam:close-flushed', 'cam:convert-image-jpeg', 'cam:create-local-job',
     'cam:grant-step-file', 'cam:load-session', 'cam:read-plan', 'cam:remove-local-job', 'cam:save-session',
     'cam:write-plan', 'cam:write-step', 'occt:load-assets', 'occt:load-edit-assets', 'phone-capture:photo-result',
-    'phone-capture:rotate', 'phone-capture:start', 'phone-capture:stop']);
+    'phone-capture:rotate', 'phone-capture:start', 'phone-capture:stop', 'system:sleep']);
+  // Sleep computer ([R401]): TouchNC window only; the suspend command runs in systemSleep.cjs
+  expect(main).toMatch(/handleFile\('system:sleep', \(\) => systemSleep\.sleepComputer\(\)\)/);
+  expect(preload).toContain("sleep: () => ipcRenderer.invoke('system:sleep')");
   // close handshake: ask the renderer, close on its answer or after 15 s
   expect(main).toMatch(/mainWindow\.on\('close', event => \{[\s\S]*?event\.preventDefault\(\);[\s\S]*?send\('cam:flush-before-close'\)/);
   expect(main).toMatch(/CLOSE_FLUSH_TIMEOUT_MS = 15_000/);

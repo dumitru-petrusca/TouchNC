@@ -35,6 +35,7 @@ import {State, toolTableChannel} from '../events/eventbus';
 import {toolsLive} from './toolAccess';
 import {followMachine, LastShown, setText} from './stateView';
 import {openSimPanel, simPanelAvailable} from './simPanel';
+import {computerSleepAvailable, computerSleepBlockReason, sleepComputer} from './computerSleep';
 
 const PROGRAM_LOCKED_STATES = ['Run', 'Hold', 'Door0', 'Door1'];
 
@@ -48,27 +49,19 @@ function handleUnitsClick() {
 
 /**
  * The shared sidebar menu follows the selected tab, including Tools' live-data gate. Rows are
- * grouped Machine / Files & tools / Diagnostics; `Home all` and `Restart FluidNC` keep the element
+ * grouped Machine / Files & tools / Diagnostics / System; `Home all` and `Restart FluidNC` keep the element
  * IDs `Homing` and `Restart` ([R370]).
  */
 export function navMenuItems(): MenuItem[] {
   const available = () => getSelectedTab() === TAB_TOOLS ? toolsLive() : !isOffline();
   // why a row is greyed out, where we know it ([R371])
   const why = () => isOffline() ? 'Not connected to FluidNC' : !available() ? 'Waiting for live machine data' : undefined;
-  const machine = 'Machine', files = 'Files & tools', diagnostics = 'Diagnostics';
+  const machine = 'Machine', files = 'Files & tools', diagnostics = 'Diagnostics', system = 'System';
   return [
     new MenuItem("Home all", homeAll, true, available, undefined,
         {id: 'Homing', icon: Icon.home, group: machine, whyDisabled: why}),
-    // Mill only: the ear-based resonance test, enabled while Idle with motion allowed ([R383])
-    new MenuItem("Resonance test", openResonanceTest, true,
-        () => available() && currentState.name == 'Idle' && !motionBlockReason(),
-        () => machineType == MILL,
-        {icon: Icon.arrowRange, group: machine,
-          whyDisabled: () => why() ?? (isProgramRunning() ? LOCKED_WHILE_RUNNING : motionBlockReason() ?? IDLE_REASON)}),
     new MenuItem("Stop program", stopProgram, false, () => available() && canStopProgram(), undefined,
         {icon: Icon.stop, group: machine, danger: true, whyDisabled: () => why() ?? 'No program running'}),
-    new MenuItem("Restart FluidNC", restart, true, available, undefined,
-        {id: 'Restart', icon: Icon.restart, group: machine, danger: true, whyDisabled: why}),
     new MenuItem("Files", () => new FSDialog(FSType.Local), true, available, undefined,
         {icon: Icon.folder, group: files, whyDisabled: why}),
     new MenuItem("Calculator", () => openCalculator(), false, undefined, undefined,
@@ -79,9 +72,21 @@ export function navMenuItems(): MenuItem[] {
         {icon: Icon.pins, group: diagnostics, whyDisabled: why}),
     new MenuItem("Flight Log", () => new FlightLogDialog(), false, undefined, undefined,
         {icon: Icon.log, group: diagnostics}),
+    // Mill only: the ear-based resonance test, enabled while Idle with motion allowed ([R383])
+    new MenuItem("Resonance test", openResonanceTest, true,
+        () => available() && currentState.name == 'Idle' && !motionBlockReason(),
+        () => machineType == MILL,
+        {icon: Icon.arrowRange, group: diagnostics,
+          whyDisabled: () => why() ?? (isProgramRunning() ? LOCKED_WHILE_RUNNING : motionBlockReason() ?? IDLE_REASON)}),
     // only on the local simulator: its virtual machine panel ([R330], [C4])
     new MenuItem("Sim panel", openSimPanel, false, undefined, simPanelAvailable,
         {icon: Icon.prefs, group: diagnostics}),
+    // Electron app only: suspends the computer, not while the machine moves ([R401])
+    new MenuItem("Sleep computer", sleepComputer, false, () => !computerSleepBlockReason(), computerSleepAvailable,
+        {icon: Icon.moon, group: system, whyDisabled: computerSleepBlockReason}),
+    // always the last row ([R370])
+    new MenuItem("Restart FluidNC", restart, true, available, undefined,
+        {id: 'Restart', icon: Icon.restart, group: system, danger: true, whyDisabled: why}),
   ];
 }
 

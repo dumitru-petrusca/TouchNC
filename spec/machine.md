@@ -4,7 +4,7 @@
 ### Navigation bar and machine controls
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
-| [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32], [R330], [R370], [R371], [R383] |
+| [U8] | Navigation menu | `#dropdownmenu-content` | [R31], [R32], [R330], [R370], [R371], [R383], [R401] |
 | [U94] | Active tool button and picker | `#tool`, `#tool-picker-dialog` | [R19], [R302] |
 | [U9] | Units toggle | `#units` | [R20] |
 | [U10] | (removed 2026-12-23: replaced by [D18]) |  |  |
@@ -32,6 +32,7 @@
 | ID | Name | Handle | Does |
 | --- | --- | --- | --- |
 | [U112] | `Resonance test` menu item | `#Resonance test` | [R370], [R383], [R393] |
+| [U117] | `Sleep computer` menu item | `#Sleep computer` | [R370], [R401] |
 | [U113] | Resonance test setup | `#resonance-dialog` (`#res-axis`, `#res-feed-min`, `#res-feed-max`, `#res-step`, `#res-stroke`, `#res-time`, `#res-reason`, `#res-start`, `#res-handwheel`) | [R383], [R384], [R385], [R386], [R392], [R393], [R394], [R396], [R398] |
 | [U114] | Resonance sweep | `#res-feed`, `#res-hz`, `#res-level`, `#res-rating`, `#res-rate-1`–`#res-rate-10`, `#res-rate-0`, `#res-pause`, `#res-back`, `#res-stop` | [R386], [R387], [R388], [R389], [R390], [R391], [R393] |
 | [U115] | Resonance results | `#res-chart`, `#res-bands`, `#res-band-stats-<n>`, `#res-bands-config`, `#res-refine-<n>`, `#res-new` | [R390], [R394], [R395], [R397], [R399] |
@@ -287,8 +288,9 @@
     the logo once → one menu opens; tap again → the menu closes without opening `System Properties`
     or issuing a command. Open the menu and choose `Status` → `System Properties` opens.
 - [R370] [U8] groups its rows under muted uppercase headers (not focusable, labelling each
-  `role="group"`) split by thin lines: `Machine` — [U17], [U112] (Mill only), [U16], [U6];
-  `Files & tools` — `Files`, [U18]; `Diagnostics` — `Status`, `Pins`, `Flight Log`, [U110]. Rows:
+  `role="group"`) split by thin lines: `Machine` — [U17], [U16]; `Files & tools` — `Files`, [U18];
+  `Diagnostics` — `Status`, `Pins`, `Flight Log`, [U112] (Mill only), [U110]; `System` — [U117]
+  (Electron only), [U6], always the last row. Rows:
   icon plus `--text-md` label, ≥ 48 px tall, theme colours; [U16] and [U6] use the danger colour
   while enabled. The menu is at most the window height minus 16 px and scrolls inside itself;
   1366×768 fits every row.
@@ -297,12 +299,12 @@
   Overlap: a group whose rows are all hidden is hidden with its header.
   Failure: n/a.
   - [E390] ([R370], [U8]): connected to the simulator at 1366×768 → open [U8] → headers `MACHINE`,
-    `FILES & TOOLS`, `DIAGNOSTICS` with rows `Home all`, `Resonance test`, `Stop program`,
-    `Restart FluidNC` | `Files`, `Calculator` | `Status`, `Pins`, `Flight Log`, `Sim panel`, each
+    `FILES & TOOLS`, `DIAGNOSTICS`, `SYSTEM` with rows `Home all`, `Stop program` | `Files`,
+    `Calculator` | `Status`, `Pins`, `Flight Log`, `Resonance test`, `Sim panel` | `Restart FluidNC`, each
     with an icon, all visible with no scrolling; element IDs stay `Homing`, `Stop program`,
     `Restart`, `Files`, ….
   - [E391] ([R370]): window 1366×480 → open [U8] → the menu ends 8 px above the window bottom and
-    scrolls inside itself to reach `Sim panel`; the page does not scroll.
+    scrolls inside itself to reach `Restart FluidNC`; the page does not scroll.
 - [R371] A disabled [U8] item keeps its place (it is greyed out, not hidden) and its tooltip says
   why where TouchNC knows it: `Not connected to FluidNC` while offline;
   `Waiting for live machine data` on `Tools` before fresh reports and the tool draft sync ([R266]);
@@ -388,10 +390,24 @@
 An ear-based test: the operator listens while one axis strokes back and forth at rising feeds and
 rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
 
-- [R383] On a Mill, [U8] lists [U112] in the `Machine` group right after `Home all` (never on a
+- [R383] On a Mill, [U8] lists [U112] in the `Diagnostics` group right after `Flight Log` (never on a
   Lathe). It is enabled only while connected, `Idle`, not blocked per [R360] and, on `Tools`, live
   ([R266]); otherwise it is disabled in place with the [R371] tooltip, the [M91] reason or
   `Machine must be Idle` ([M94]). Tapping it opens `#resonance-dialog` on its setup view [U113].
+- [R401] In the Electron app ([C3]), [U8] lists [U117] in the `System` group, just before `Restart FluidNC` (never
+  in a browser, which cannot put the computer to sleep). It is disabled in place, with the reason as
+  its tooltip, while connected and a program runs (`Locked while a program runs`, [R371]) or the state
+  is `Run`, `Jog`, `Home`, `Hold`, `Door0` or `Door1` (`Machine is moving`); offline it is always
+  enabled. Tapping it asks [M96] (`Sleep` / `Cancel`); `Sleep` suspends the computer (sleep, never
+  hibernate). TouchNC reconnects to FluidNC after the computer wakes ([R4]).
+  Timing: n/a.
+  Order: the checks run again when `Sleep` is tapped; a machine that started moving meanwhile keeps
+  the computer awake.
+  Overlap: n/a.
+  Failure: a failed suspend logs `Cannot put the computer to sleep: <error>` as an error ([M96]).
+  - [E424] ([R401]): connected and `Idle` in the Electron app → [U117] shown and enabled; tap it and
+    `Sleep` → the computer sleeps; in `Jog` → disabled with `Machine is moving`; in a browser → not
+    shown.
 - [R396] Opening [U113] reads, for every {Axis}, `$/axes/<axis>/steps_per_mm`, `max_rate_mm_per_min`
   and `acceleration_mm_per_sec2` over plain HTTP ([C1]), as [R18] does: the controller's running
   values, not `config.yaml` ([D51]).
