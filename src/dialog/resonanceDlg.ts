@@ -5,7 +5,8 @@ import {NumpadType} from '../ui/numpad';
 import {DialogShell, dialogButton} from './dialogShell';
 import {axisNames, currentState, getAxisMachinePosition, refuseIfMotionBlocked} from '../machine/machine';
 import {setKeyboardJogBlocked} from '../machine/jogPanel';
-import {connectionChannel, StatusReportEvent, statusReportChannel} from '../events/eventbus';
+import {connectionChannel, statusReportChannel} from '../events/eventbus';
+import {setText} from '../ui/stateView';
 import {isOffline} from '../http/connection';
 import {
   AxisSettings, Band, bandsConfigLine, bandsOf, bandStats, feedLevels, formatBand, formatFeed, formatStats, LevelPlan, levelPlan,
@@ -58,12 +59,17 @@ export class ResonanceDialog {
   private stopReason?: string
   private hwFeedEl?: HTMLElement
   private hwHzEl?: HTMLElement
-  private readonly onStatus = (e: StatusReportEvent) => {
-    if (this.view != 'setup') return;
-    if (e.nameChanged() || e.pinsChanged()) this.render(); else this.updateHandwheel();
+  private reasonEl?: HTMLElement
+  private startEl?: HTMLButtonElement
+  /** The sweep view's elements, built once per sweep and updated in place ([R388]). */
+  private sweepView?: SweepView
+  // Status reports, the connection and the sweep only update the shown elements in place: rebuilding
+  // the view would replace a button between the press and the release of a tap, which then does nothing.
+  private readonly onStatus = () => {
+    if (this.view == 'setup') this.refreshSetup();
   }
   private readonly onConnection = () => {
-    if (this.view == 'setup') this.render();
+    if (this.view == 'setup') this.refreshSetup();
   }
   /** Digits 1–9 rate 1–9 and 0 rates 10; Backspace/Delete clear, during the sweep only ([R389]). */
   private readonly onKey = (e: KeyboardEvent) => {
@@ -98,7 +104,8 @@ export class ResonanceDialog {
       this.settings[axis] = 'reading';
       readAxisSettings(axis).then(s => this.settings[axis] = s, () => this.settings[axis] = 'failed')
           .finally(() => {
-            if (this.view == 'setup') this.render();
+            // the shown axis's max rate sets the Max feed field: rebuild; another axis changes nothing shown
+            if (this.view == 'setup' && axis == session.axis) this.render();
           });
     }
     this.render();
@@ -191,18 +198,25 @@ export class ResonanceDialog {
       this.hwHzEl,
       element('div', '', hwLabelClass, `Hz exact when only ${session.axis.toUpperCase()} moves`),
     ]);
-    this.updateHandwheel();
-    const reason = this.reason();
-    const start = dialogButton('res-start', 'Start', () => this.start(), 'primary');
-    start.disabled = !!reason;
+    this.startEl = dialogButton('res-start', 'Start', () => this.start(), 'primary');
+    this.reasonEl = element('div', 'res-reason', reasonClass, '');
     const close = dialogButton('res-close', 'Close', () => this.shell.close());
     this.body.replaceChildren(
         axes,
         fields,
         handwheel,
-        element('div', 'res-reason', reasonClass, reason ?? ''),
-        panel('', actionsClass, [close, start]),
+        this.reasonEl,
+        panel('', actionsClass, [close, this.startEl]),
     );
+    this.refreshSetup();
+  }
+
+  /** What the machine state and connection change in the setup view: the reason, `Start` and the handwheel feed. */
+  private refreshSetup() {
+    const reason = this.reason();
+    if (this.reasonEl && this.reasonEl.textContent != (reason ?? '')) this.reasonEl.textContent = reason ?? '';
+    if (this.startEl) this.startEl.disabled = !!reason;
+    this.updateHandwheel();
   }
 
   /**
@@ -242,7 +256,7 @@ export class ResonanceDialog {
       start: getAxisMachinePosition(axis),
       levels,
       onUpdate: () => {
-        if (this.view == 'sweep') this.renderSweep();
+        if (this.view == 'sweep') this.updateSweep();
       },
       onDone: reason => this.sweepDone(reason),
     });
@@ -251,41 +265,68 @@ export class ResonanceDialog {
 
   // ---- sweep ([U114])
 
+  /** Builds the sweep view once for the current sweep; updateSweep() then keeps it current. */
   private renderSweep() {
     const sweep = this.sweep;
     if (!sweep) return;
-    const plan = sweep.levels[sweep.level];
-    const spm = this.axisSettings(this.mainSetup!.axis)?.stepsPerMm ?? 0;
-    const tags = plan.reached ? [] : ['not reached'];
-    const paused = sweep.phase == 'paused';
-    const rating = sweep.rating;
     const rateButton = (r: number, label: string) => {
       const b = element('button', `res-rate-${r}`, r == 0 ? rateClearClass : rateClass, label) as HTMLButtonElement;
       b.type = 'button';
       b.title = r == 0 ? 'Clear the rating' : `Rate ${r} of 10`;
-      if (r > 0 && r == rating) b.classList.add(rateActiveClass.name);
-      b.onclick = () => sweep.rate(r);
+      // the level shown when the button went down: the sweep may move on before the tap ends ([R389])
+      let pressed: number | undefined;
+      b.addEventListener('pointerdown', () => pressed = sweep.level);
+      b.onclick = () => {
+        sweep.rate(r, pressed ?? sweep.level);
+        pressed = undefined;
+      };
       return b;
     };
-    const rates = panel('res-rates', ratesClass, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(r => rateButton(r, String(r))));
-    const pause = dialogButton('res-pause', paused ? 'Resume' : 'Pause',
-        () => paused ? sweep.resume() : sweep.pause());
-    const back = dialogButton('res-back', 'Back', () => sweep.back());
-    pause.disabled = back.disabled = sweep.cancelling;
+    const rateButtons = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(r => rateButton(r, String(r)));
+    const view: SweepView = {
+      sweep,
+      feed: element('div', 'res-feed', feedClass, ''),
+      hz: element('div', 'res-hz', hzClass, ''),
+      level: element('div', 'res-level', levelClass, ''),
+      rating: element('div', 'res-rating', ratingClass, ''),
+      rateButtons,
+      pause: dialogButton('res-pause', 'Pause', () => sweep.phase == 'paused' ? sweep.resume() : sweep.pause()),
+      back: dialogButton('res-back', 'Back', () => sweep.back()),
+    };
+    this.sweepView = view;
     const stop = dialogButton('res-stop', 'Stop', () => sweep.stop(), 'danger');
     this.body.replaceChildren(
-        element('div', 'res-feed', feedClass, `${formatFeed(plan.feed)} mm/min`),
-        element('div', 'res-hz', hzClass, `${stepRateHz(plan.feed, spm)} Hz`),
-        element('div', 'res-level', levelClass,
-            [`${sweep.level + 1} / ${sweep.levels.length}`, ...tags, ...(paused ? ['Paused'] : [])].join(' \u00b7 ')),
-        panel('', ratingRowClass, [
-          element('div', 'res-rating', ratingClass.plus(rating ? ratingSetClass : undefined),
-              rating ? `Rating ${rating}` : 'Not rated'),
-          rateButton(0, '0 / clear'),
-        ]),
-        rates,
-        panel('', sweepActionsClass, [pause, back, stop]),
+        view.feed,
+        view.hz,
+        view.level,
+        panel('', ratingRowClass, [view.rating, rateButton(0, '0 / clear')]),
+        panel('res-rates', ratesClass, rateButtons),
+        panel('', sweepActionsClass, [view.pause, view.back, stop]),
     );
+    this.updateSweep();
+  }
+
+  /** Shows the sweep's level, rating and pause state in the elements built by renderSweep(). */
+  private updateSweep() {
+    const view = this.sweepView;
+    const sweep = this.sweep;
+    if (!sweep || !view || view.sweep !== sweep) {
+      this.renderSweep();
+      return;
+    }
+    const plan = sweep.levels[sweep.level];
+    const spm = this.axisSettings(this.mainSetup!.axis)?.stepsPerMm ?? 0;
+    const paused = sweep.phase == 'paused';
+    const rating = sweep.rating;
+    const tags = [...(plan.reached ? [] : ['not reached']), ...(paused ? ['Paused'] : [])];
+    setText(view.feed, `${formatFeed(plan.feed)} mm/min`);
+    setText(view.hz, `${stepRateHz(plan.feed, spm)} Hz`);
+    setText(view.level, [`${sweep.level + 1} / ${sweep.levels.length}`, ...tags].join(' \u00b7 '));
+    setText(view.rating, rating ? `Rating ${rating}` : 'Not rated');
+    view.rating.classList.toggle(ratingSetClass.name, rating > 0);
+    view.rateButtons.forEach((b, i) => b.classList.toggle(rateActiveClass.name, i + 1 == rating));
+    setText(view.pause, paused ? 'Resume' : 'Pause');
+    view.pause.disabled = view.back.disabled = sweep.cancelling;
   }
 
   private sweepDone(reason?: string) {
@@ -320,6 +361,7 @@ export class ResonanceDialog {
       }));
     }
     this.view = 'results';
+    this.sweepView = undefined;
     this.render();
   }
 
@@ -380,6 +422,17 @@ export class ResonanceDialog {
     this.refineStep = refineStepPct(band.stepPct);
     this.runSweep(feedLevels(lo, hi, this.refineStep).map(f => levelPlan(f, setup.stroke, setup.timeS, accel)));
   }
+}
+
+interface SweepView {
+  sweep: ResonanceSweep
+  feed: HTMLElement
+  hz: HTMLElement
+  level: HTMLElement
+  rating: HTMLElement
+  rateButtons: HTMLButtonElement[]
+  pause: HTMLButtonElement
+  back: HTMLButtonElement
 }
 
 /** Opens the resonance test from the menu ([R383]). */

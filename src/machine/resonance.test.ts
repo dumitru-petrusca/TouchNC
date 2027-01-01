@@ -88,11 +88,17 @@ describe('resonance test logic ([R385], [R387], [R388], [R394])', () => {
         .toEqual(['1000\u20131102.5 mm/min (13333\u201314700 Hz)', '2000 mm/min (26667 Hz)']);
   });
 
-  test('[E421] [R399] the bands as a resonance_bands_mm_per_min value: lo rounded down, hi up to 0.01', () => {
-    expect(bandsConfigLine([{lo: 2000, hi: 2000}, {lo: 1000, hi: 1102.5}]))
-        .toBe('resonance_bands_mm_per_min: 1000-1102.5 2000-2000');
-    expect(bandsConfigLine([{lo: 15.856, hi: 17.841}, {lo: 180, hi: 200}]))
-        .toBe('resonance_bands_mm_per_min: 15.85-17.85 180-200');
+  test('[E421] [R399] resonance_bands_mm_per_min: edges widened halfway to the neighbouring levels, lo down, hi up to 0.01', () => {
+    const levels = feedLevels(1000, 2000, 5);
+    const last = levels.length - 1;
+    expect(bandsConfigLine([{levels, first: last, last, stepPct: 5}, {levels, first: 0, last: 2, stepPct: 5}]))
+        .toBe('resonance_bands_mm_per_min: 975-1130.07 1989.96-2010.04');
+    // a single-level band in the middle: never lo-lo
+    expect(bandsConfigLine([{levels: [15, 15.75, 16.54], first: 1, last: 1, stepPct: 5}]))
+        .toBe('resonance_bands_mm_per_min: 15.37-16.15');
+    // a one-level sweep: half its step % on each side
+    expect(bandsConfigLine([{levels: [100], first: 0, last: 0, stepPct: 5}]))
+        .toBe('resonance_bands_mm_per_min: 97.5-102.5');
   });
 
   test('[E417] [R397] band figures: peak, weighted mean and deviation, FWHM', () => {
@@ -259,6 +265,32 @@ describe('ResonanceSweep ([R387]–[R391])', () => {
     sweep.resume();
     expect(lines()[2]).toBe('$J=G53 G21 F1500 X-100.000');
     expect(sweep.level).toBe(0);
+  });
+
+  test('[R390] a cancel acknowledged late settles on the next Idle report, not on the stale Idle state', async () => {
+    startSweep();
+    sweep.pause();  // the first line is outstanding; the last report (before it) says Idle
+    expect(sweep.cancelling).toBe(true);
+    await ack();
+    expect(cancels()).toBe(2);
+    expect(sweep.cancelling).toBe(true);  // the line may still be moving the axis: Resume waits
+    sweep.resume();
+    expect(lines()).toHaveLength(1);
+    report('<Idle|MPos:-100,0,0|FS:0,0>');
+    expect(sweep.cancelling).toBe(false);
+    expect(sweep.phase).toBe('paused');
+    sweep.resume();
+    expect(lines()).toHaveLength(2);
+  });
+
+  test('[R389] a rating can name the level it is for (the one shown when the button went down)', async () => {
+    startSweep();
+    await ack(5);
+    report('<Idle|MPos:-100,0,0|FS:0,0>');
+    expect(sweep.level).toBe(1);
+    sweep.rate(6, 0);
+    sweep.rate(5, 7);  // no such level: ignored
+    expect(sweep.ratingList()).toEqual([6, 0, 0]);
   });
 
   test('[R390] Back restarts the previous level once the cancel settled', async () => {

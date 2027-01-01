@@ -193,6 +193,39 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect(text('res-rating')).toBe('Not rated');
   });
 
+  test('[R386] [R388] status reports and level changes update the buttons in place, so a tap in progress still lands', async () => {
+    await open();
+    const start = btn('res-start');
+    const minFeed = btn('res-feed-min');
+    processMachineState('<Jog|MPos:-100,0,0|FS:0,0>');
+    expect(btn('res-start')).toBe(start);
+    expect(start.disabled).toBe(true);
+    processMachineState('<Idle|MPos:-100,0,0|FS:0,0|Pn:P>');
+    processMachineState('<Idle|MPos:-100,0,0|FS:0,0>');
+    expect(btn('res-start')).toBe(start);
+    expect(btn('res-feed-min')).toBe(minFeed);
+    expect(start.disabled).toBe(false);
+
+    enter('res-feed-min', '1500');
+    btn('res-start').click();
+    const rate6 = btn('res-rate-6');
+    const pause = btn('res-pause');
+    rate6.dispatchEvent(new Event('pointerdown'));  // pressed at level 1 ...
+    await finishLevel();
+    expect(text('res-level')).toBe('2 / 7');
+    expect(btn('res-rate-6')).toBe(rate6);  // ... the same button is still there when the tap ends
+    expect(btn('res-pause')).toBe(pause);
+    rate6.click();
+    expect(text('res-rating')).toBe('Not rated');  // the rating went to level 1, shown when pressed
+    btn('res-rate-3').click();
+    expect(text('res-rating')).toBe('Rating 3');
+    pause.click();
+    expect(pause.textContent).toBe('Resume');
+    expect(pause.disabled).toBe(true);  // until the cancel settles
+    btn('res-stop').click();
+    expect(byId('res-chart').children[0].getAttribute('title')).toBe('1500 mm/min: 6/10');
+  });
+
   test('[R390] [U114] Escape during the sweep is Stop and shows the results', async () => {
     await open();
     enter('res-feed-min', '1500');
@@ -222,7 +255,7 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect((byId('res-chart').children[1] as HTMLElement).style.height).toBe('70%');  // rating vs feed
     expect(text('res-band-stats-1')).toContain('peak 1050 mm/min (14000 Hz), rating 7/10');
     expect(text('res-band-stats-2')).toContain('peak 2000 mm/min (26667 Hz), rating 2/10');
-    expect(text('res-bands-config')).toBe('resonance_bands_mm_per_min: 1000-1102.5 2000-2000');  // [E421] [R399]
+    expect(text('res-bands-config')).toBe('resonance_bands_mm_per_min: 975-1130.07 1989.96-2010.04');  // [E421] [R399]
 
     btn('res-refine-1').click();  // 1000 … 1157.63 at 1 %
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1000 X-100.000']);
@@ -232,7 +265,7 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     }
     expect(byId('res-bands').querySelector('span')!.textContent).toBe('1030.3\u20131093.69 mm/min (13737\u201314583 Hz)');
     expect(text('res-band-stats-1')).toContain('peak 1061.52 mm/min (14154 Hz), rating 9/10');  // from the refine sweep
-    expect(text('res-bands-config')).toBe('resonance_bands_mm_per_min: 1030.3-1093.69 2000-2000');
+    expect(text('res-bands-config')).toBe('resonance_bands_mm_per_min: 1025.2-1099.16 1989.96-2010.04');
 
     btn('res-refine-1').click();  // again: 1020.1 … 1104.62 at 0.2 % ([E416])
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1020.1 X-100.000']);

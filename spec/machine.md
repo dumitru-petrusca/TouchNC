@@ -472,7 +472,8 @@ rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
   - [E411] ([R388]): X `steps_per_mm: 800`, level 5 of 104 at `F = 1500` → `1500 mm/min`,
     `20000 Hz`, `5 / 104`.
 - [R389] Ten buttons `1`–`10` (`#res-rate-1`–`#res-rate-10`, two rows of five) rate the current
-  level; `0 / clear` (`#res-rate-0`) clears it (unrated = `0`). The last tap wins, so the operator can
+  level (the one shown when the button went down, even if the next level starts before the tap
+  ends); `0 / clear` (`#res-rate-0`) clears it (unrated = `0`). The last tap wins, so the operator can
   correct a rating, and ratings can be set while the sweep runs or is paused. While the sweep view
   is shown, keys `1`–`9` rate `1`–`9`, `0` rates `10`, and `Backspace`/`Delete` clear.
   - [E418] ([R389]): at level 3 the operator taps `7`, then `4` → `Rating 4`, `#res-rate-4`
@@ -484,8 +485,11 @@ rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
   blur (which sends `0x85` per [R26]) pauses.
   Timing: `0x85` goes out at once ([I9]) and again if the outstanding sweep line is acknowledged
   after it, so a line already sent cannot start a new jog.
-  Order: stop sending → `0x85` → `Resume`/`Back` send only after an `Idle` report.
-  Overlap: `Stop` is usable in every sweep state; other taps during a cancel are ignored.
+  Order: stop sending → `0x85` → `Resume`/`Back` send only after an `Idle` report (received after
+  the outstanding line's acknowledgement, not the state shown before it).
+  Overlap: `Stop` is usable in every sweep state; other taps during a cancel are ignored. Status
+  reports and level changes update the dialog's controls in place, never replacing a button while
+  it is being tapped ([R386], [R388]).
   Failure: lost connection or a non-`Idle`/`Jog` state aborts per [R391].
 - [R391] The sweep aborts when the connection drops or reports stop ([R4], [I4]), when
   {machineState} becomes anything but `Idle` or `Jog` (`Alarm`, `Hold`, `Door0`, `Door1`, …), when
@@ -528,15 +532,18 @@ rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
     both rated `5` → peak `1076.25 mm/min (14350 Hz)`.
 - [R399] Below the bands, `#res-bands-config` shows, read-only, the tested axis's bands as a value
   ready to paste into that axis's `resonance_bands_mm_per_min` ([C2]):
-  `resonance_bands_mm_per_min: <lo>-<hi> <lo>-<hi> …`, lowest first, each band's edges in mm/min to
-  `0.01` (`lo` rounded down, `hi` rounded up, trailing zeros trimmed). TouchNC writes nothing
-  ([X10]); without bands the line is not shown.
+  `resonance_bands_mm_per_min: <lo>-<hi> <lo>-<hi> …`, lowest first. Each edge is widened halfway to
+  the neighbouring level of the sweep that found (or refined) the band, by half the local step at the
+  ends of that sweep, then `lo` is rounded down and `hi` up to `0.01` (trailing zeros trimmed), so a
+  band never reads `X-X` (FluidNC rejects `hi <= lo`). TouchNC writes nothing ([X10]); without bands
+  the line is not shown.
   Timing: rebuilt whenever the results are shown.
   Order: n/a.
   Overlap: n/a.
   Failure: n/a.
-  - [E421] ([R399]): bands `1000–1102.5` and `2000` mm/min →
-    `resonance_bands_mm_per_min: 1000-1102.5 2000-2000`; a band `15.856–17.841` → `15.85-17.85`.
+  - [E421] ([R399]): `1000`–`2000` at `5 %` with bands `1000–1102.5` and `2000` →
+    `resonance_bands_mm_per_min: 975-1130.07 1989.96-2010.04`; a single level `15.75` between
+    `15` and `16.54` → `15.37-16.15`.
 - [R395] Each band has `Refine` (`#res-refine-<n>`): after the `Start` checks ([R386]) it sweeps,
   with the same axis, stroke and time, from the level below the band to the level above it in the
   sweep that found the band, at a fifth of that sweep's step (at least `0.1 %`). The band then spans

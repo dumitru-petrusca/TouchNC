@@ -101,16 +101,34 @@ export function bandsOf(ratings: number[]): Band[] {
   return bands;
 }
 
+/** A band in the sweep that found it: its feeds, the band's index range and the sweep's step. */
+export interface SweptBand {
+  levels: number[]
+  first: number
+  last: number
+  stepPct: number
+}
+
 /**
  * The bands as a value for the axis's `resonance_bands_mm_per_min` config key ([R399], [C2]):
- * `resonance_bands_mm_per_min: 1000-1102.5 2000-2000`, edges in mm/min to 0.01, lo rounded down and
- * hi rounded up.
+ * each edge widened halfway to the neighbouring level of its sweep (half the local step at the ends
+ * of the sweep), then lo rounded down and hi rounded up to 0.01, so `hi > lo` always (FluidNC rejects
+ * `hi <= lo`): `resonance_bands_mm_per_min: 975-1130.07 1989.96-2010.04`.
  */
-export function bandsConfigLine(bands: {lo: number, hi: number}[]): string {
+export function bandsConfigLine(bands: SweptBand[]): string {
   const down = (f: number) => String(Math.floor(f * 100 + 1e-6) / 100);
   const up = (f: number) => String(Math.ceil(f * 100 - 1e-6) / 100);
-  const pairs = [...bands].sort((a, b) => a.lo - b.lo).map(b => `${down(b.lo)}-${up(b.hi)}`);
-  return `resonance_bands_mm_per_min: ${pairs.join(' ')}`;
+  const edges = bands.map(({levels, first, last, stepPct}) => {
+    const f = (k: number) => levels[k];
+    // the step beside a level when the sweep has no level on that side (a one-level sweep: its step %)
+    const step = (k: number, toward: number) => levels[k + toward] != undefined
+      ? Math.abs(levels[k + toward] - f(k))
+      : levels[k - toward] != undefined ? Math.abs(f(k) - levels[k - toward]) : f(k) * stepPct / 100;
+    const lo = first > 0 ? (f(first - 1) + f(first)) / 2 : f(first) - step(first, 1) / 2;
+    const hi = last < levels.length - 1 ? (f(last) + f(last + 1)) / 2 : f(last) + step(last, -1) / 2;
+    return {lo, hi};
+  }).sort((a, b) => a.lo - b.lo);
+  return `resonance_bands_mm_per_min: ${edges.map(e => `${down(e.lo)}-${up(e.hi)}`).join(' ')}`;
 }
 
 /** A band's figures in mm/min ([R397]). */
@@ -294,11 +312,11 @@ export class ResonanceSweep {
     return this.opts.levels.map((_, k) => this.ratings.get(k) ?? 0);
   }
 
-  /** Rates the current level 1–10, or clears it with 0; the last rating wins ([R389]). */
-  rate(rating: number) {
-    if (this.phase == 'done') return;
-    if (rating >= 1 && rating <= 10) this.ratings.set(this.level, Math.round(rating));
-    else if (rating == 0) this.ratings.delete(this.level);
+  /** Rates a level (the current one by default) 1–10, or clears it with 0; the last rating wins ([R389]). */
+  rate(rating: number, level = this.level) {
+    if (this.phase == 'done' || !(level >= 0 && level < this.opts.levels.length)) return;
+    if (rating >= 1 && rating <= 10) this.ratings.set(level, Math.round(rating));
+    else if (rating == 0) this.ratings.delete(level);
     else return;
     this.opts.onUpdate();
   }
@@ -364,9 +382,10 @@ export class ResonanceSweep {
     promise.then(() => {
       this.outstanding = false;
       if (this.cancelAfterAck) {
+        // the acknowledged line may not show in a report yet: the current state can be a stale `Idle`,
+        // so the cancel settles on the report the cancel asks for, not on it
         this.cancelAfterAck = false;
         this.sendCancel();
-        this.status(currentState);
         return;
       }
       if (this.phase != 'running' || this.cancelling) return;
