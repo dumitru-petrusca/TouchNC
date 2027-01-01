@@ -102,14 +102,15 @@ export function bandsOf(ratings: number[]): Band[] {
 }
 
 /**
- * The bands as a value for the axis's `resonance_bands_hz` config key ([R399], [C2]):
- * `resonance_bands_hz: 13333-14700 26666-26667`, edges in Hz, lo rounded down and hi rounded up.
+ * The bands as a value for the axis's `resonance_bands_mm_per_min` config key ([R399], [C2]):
+ * `resonance_bands_mm_per_min: 1000-1102.5 2000-2000`, edges in mm/min to 0.01, lo rounded down and
+ * hi rounded up.
  */
-export function bandsConfigLine(bands: {lo: number, hi: number}[], stepsPerMm: number): string {
-  const hz = (f: number) => f / 60 * stepsPerMm;
-  const pairs = [...bands].sort((a, b) => a.lo - b.lo)
-      .map(b => `${Math.floor(hz(b.lo) + 1e-9)}-${Math.ceil(hz(b.hi) - 1e-9)}`);
-  return `resonance_bands_hz: ${pairs.join(' ')}`;
+export function bandsConfigLine(bands: {lo: number, hi: number}[]): string {
+  const down = (f: number) => String(Math.floor(f * 100 + 1e-6) / 100);
+  const up = (f: number) => String(Math.ceil(f * 100 - 1e-6) / 100);
+  const pairs = [...bands].sort((a, b) => a.lo - b.lo).map(b => `${down(b.lo)}-${up(b.hi)}`);
+  return `resonance_bands_mm_per_min: ${pairs.join(' ')}`;
 }
 
 /** A band's figures in mm/min ([R397]). */

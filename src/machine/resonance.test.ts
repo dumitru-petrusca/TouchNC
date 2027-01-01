@@ -88,10 +88,11 @@ describe('resonance test logic ([R385], [R387], [R388], [R394])', () => {
         .toEqual(['1000\u20131102.5 mm/min (13333\u201314700 Hz)', '2000 mm/min (26667 Hz)']);
   });
 
-  test('[E421] [R399] the bands as a resonance_bands_hz value: Hz edges, lo rounded down, hi rounded up', () => {
-    expect(bandsConfigLine([{lo: 2000, hi: 2000}, {lo: 1000, hi: 1102.5}], 800))
-        .toBe('resonance_bands_hz: 13333-14700 26666-26667');
-    expect(bandsConfigLine([{lo: 9.9, hi: 11.2}], 800)).toBe('resonance_bands_hz: 132-150');
+  test('[E421] [R399] the bands as a resonance_bands_mm_per_min value: lo rounded down, hi up to 0.01', () => {
+    expect(bandsConfigLine([{lo: 2000, hi: 2000}, {lo: 1000, hi: 1102.5}]))
+        .toBe('resonance_bands_mm_per_min: 1000-1102.5 2000-2000');
+    expect(bandsConfigLine([{lo: 15.856, hi: 17.841}, {lo: 180, hi: 200}]))
+        .toBe('resonance_bands_mm_per_min: 15.85-17.85 180-200');
   });
 
   test('[E417] [R397] band figures: peak, weighted mean and deviation, FWHM', () => {

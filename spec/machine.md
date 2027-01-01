@@ -527,16 +527,16 @@ rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
     FWHM 108.98 mm/min (1453 Hz)` (half-peak points `1063.13` and `1172.1`); `1050` and `1102.5`
     both rated `5` → peak `1076.25 mm/min (14350 Hz)`.
 - [R399] Below the bands, `#res-bands-config` shows, read-only, the tested axis's bands as a value
-  ready to paste into that axis's `resonance_bands_hz` ([C2]):
-  `resonance_bands_hz: <lo>-<hi> <lo>-<hi> …`, lowest first, each band's edges in Hz as integers
-  (`lo` rounded down, `hi` rounded up). TouchNC writes nothing ([X10]); without bands or before the
-  axis's `steps_per_mm` is read the line is not shown.
+  ready to paste into that axis's `resonance_bands_mm_per_min` ([C2]):
+  `resonance_bands_mm_per_min: <lo>-<hi> <lo>-<hi> …`, lowest first, each band's edges in mm/min to
+  `0.01` (`lo` rounded down, `hi` rounded up, trailing zeros trimmed). TouchNC writes nothing
+  ([X10]); without bands the line is not shown.
   Timing: rebuilt whenever the results are shown.
   Order: n/a.
   Overlap: n/a.
   Failure: n/a.
-  - [E421] ([R399]): `steps_per_mm: 800`, bands `1000–1102.5` and `2000` mm/min →
-    `resonance_bands_hz: 13333-14700 26666-26667`.
+  - [E421] ([R399]): bands `1000–1102.5` and `2000` mm/min →
+    `resonance_bands_mm_per_min: 1000-1102.5 2000-2000`; a band `15.856–17.841` → `15.85-17.85`.
 - [R395] Each band has `Refine` (`#res-refine-<n>`): after the `Start` checks ([R386]) it sweeps,
   with the same axis, stroke and time, from the level below the band to the level above it in the
   sweep that found the band, at a fifth of that sweep's step (at least `0.1 %`). The band then spans

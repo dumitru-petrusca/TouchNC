@@ -1990,8 +1990,8 @@
           "default": true
         },
         {
-          "path": "/axes/x/resonance_bands_hz",
-          "name": "Resonance Bands (Hz)",
+          "path": "/axes/x/resonance_bands_mm_per_min",
+          "name": "Resonance Bands (mm/min)",
           "type": "string",
           "default": "",
           "minLen": 0,
@@ -5559,8 +5559,8 @@
           "default": true
         },
         {
-          "path": "/axes/y/resonance_bands_hz",
-          "name": "Resonance Bands (Hz)",
+          "path": "/axes/y/resonance_bands_mm_per_min",
+          "name": "Resonance Bands (mm/min)",
           "type": "string",
           "default": "",
           "minLen": 0,
@@ -9128,8 +9128,8 @@
           "default": true
         },
         {
-          "path": "/axes/z/resonance_bands_hz",
-          "name": "Resonance Bands (Hz)",
+          "path": "/axes/z/resonance_bands_mm_per_min",
+          "name": "Resonance Bands (mm/min)",
           "type": "string",
           "default": "",
           "minLen": 0,
@@ -12697,8 +12697,8 @@
           "default": true
         },
         {
-          "path": "/axes/a/resonance_bands_hz",
-          "name": "Resonance Bands (Hz)",
+          "path": "/axes/a/resonance_bands_mm_per_min",
+          "name": "Resonance Bands (mm/min)",
           "type": "string",
           "default": "",
           "minLen": 0,
@@ -16266,8 +16266,8 @@
           "default": true
         },
         {
-          "path": "/axes/b/resonance_bands_hz",
-          "name": "Resonance Bands (Hz)",
+          "path": "/axes/b/resonance_bands_mm_per_min",
+          "name": "Resonance Bands (mm/min)",
           "type": "string",
           "default": "",
           "minLen": 0,
@@ -19835,8 +19835,8 @@
           "default": true
         },
         {
-          "path": "/axes/c/resonance_bands_hz",
-          "name": "Resonance Bands (Hz)",
+          "path": "/axes/c/resonance_bands_mm_per_min",
+          "name": "Resonance Bands (mm/min)",
           "type": "string",
           "default": "",
           "minLen": 0,

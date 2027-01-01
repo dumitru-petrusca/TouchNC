@@ -206,22 +206,22 @@ test('[E401] [R378] a newly chosen group leaves out keys whose FluidNC default d
   expect(out).not.toContain('engine');
 });
 
-test('[E422] [R378] [R380] each axis has resonance_bands_hz: text, empty by default, written only once set', () => {
+test('[E422] [R378] [R380] each axis has resonance_bands_mm_per_min: text, empty by default, written only once set', () => {
   const root = template();
   const keys = root.getGroup('/axes/x')!.settings.map(s => s.path);
-  expect(keys.indexOf('/axes/x/resonance_bands_hz')).toBe(keys.indexOf('/axes/x/idle_disable') + 1);
-  const bands = root.getSetting('/axes/x/resonance_bands_hz')!;
+  expect(keys.indexOf('/axes/x/resonance_bands_mm_per_min')).toBe(keys.indexOf('/axes/x/idle_disable') + 1);
+  const bands = root.getSetting('/axes/x/resonance_bands_mm_per_min')!;
   expect(bands).toBeInstanceOf(StringSetting);
   expect(bands.getValue()).toBe('');
-  expect(bands.name).toBe('Resonance Bands (Hz)');
-  expect(settingName('/axes/x/resonance_bands_hz')).toBe('Resonance Bands (Hz)');
+  expect(bands.name).toBe('Resonance Bands (mm/min)');
+  expect(settingName('/axes/x/resonance_bands_mm_per_min')).toBe('Resonance Bands (mm/min)');
   const ms = load('name: x\n');
   ms.get('/axes/x/steps_per_mm')!.setValue(800);
   let out = ms.serializeSettings();
   expect(out).toContain('steps_per_mm: 800');
-  expect(out).not.toContain('resonance_bands_hz');
-  ms.get('/axes/x/resonance_bands_hz')!.setValue('132-149 1380-1620');
+  expect(out).not.toContain('resonance_bands');
+  ms.get('/axes/x/resonance_bands_mm_per_min')!.setValue('15.85-17.85 180-200');
   out = ms.serializeSettings();
-  expect(out).toContain('    resonance_bands_hz: 132-149 1380-1620\n');
+  expect(out).toContain('    resonance_bands_mm_per_min: 15.85-17.85 180-200\n');
 });
 

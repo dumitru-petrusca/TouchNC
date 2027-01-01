@@ -348,9 +348,9 @@ export class ResonanceDialog {
         dialogButton(`res-refine-${i + 1}`, 'Refine', () => this.refine(b)),
       ]))
       : [element('div', '', bandTextClass, 'No feeds rated')];
-    // ready to paste into the axis's resonance_bands_hz; display only ([R399])
-    const config = this.bands.length && spm
-      ? [element('div', 'res-bands-config', bandsConfigClass, bandsConfigLine(this.bands, spm))]
+    // ready to paste into the axis's resonance_bands_mm_per_min; display only ([R399])
+    const config = this.bands.length
+      ? [element('div', 'res-bands-config', bandsConfigClass, bandsConfigLine(this.bands))]
       : [];
     const header = this.stopReason ? [element('div', 'res-stopped', reasonClass, stoppedMessage(this.stopReason))] : [];
     this.body.replaceChildren(
