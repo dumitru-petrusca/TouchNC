@@ -71,10 +71,11 @@
   shop.
 - [P12] **Resonance test** ([U113]–[U115]): one `DialogShell` dialog showing one view at a time
   (setup, sweep, results) without scrolling at `1024×600` and up. Sweep view: `#res-feed` in bold
-  `tabular-nums` at least `6rem`, `#res-hz` at `--text-xl` below it, `#res-rough` full width and at
-  least `160` px tall on `--warning` (`--danger` while held), then a `--ctrl-lg` row `Pause`,
-  `Back`, `Stop` (`btnDanger`). Results: chart bars `--warning`, band ranges shaded `--danger-soft`,
-  `not reached` levels at `opacity 0.4`.
+  `tabular-nums` at least `6rem`, `#res-hz` at `--text-xl` below it, the rating (`--text-xl`,
+  `--warning` once set) beside a small `0 / clear`, the `1`–`10` buttons in two full-width rows of
+  five at least `64` px tall on `--warning-soft` (the current rating on `--warning`), then a
+  `--ctrl-lg` row `Pause`, `Back`, `Stop` (`btnDanger`). Results: rating bars `--warning` (height
+  = rating / 10), band ranges shaded `--danger-soft`, `not reached` levels at `opacity 0.4`.
 - [P10] **Touchscreen UI guidelines:**
   - Never use `<input type="number">` with desktop spin buttons; numeric fields must be touch-sized
     buttons that open TouchNC's `Numpad` popup (`FLOAT` or `INTEGER`).

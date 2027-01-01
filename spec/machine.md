@@ -33,8 +33,8 @@
 | --- | --- | --- | --- |
 | [U112] | `Resonance test` menu item | `#Resonance test` | [R370], [R383], [R393] |
 | [U113] | Resonance test setup | `#resonance-dialog` (`#res-axis`, `#res-feed-min`, `#res-feed-max`, `#res-step`, `#res-stroke`, `#res-time`, `#res-reason`, `#res-start`) | [R383], [R384], [R385], [R386], [R392], [R393], [R394], [R396] |
-| [U114] | Resonance sweep | `#res-feed`, `#res-hz`, `#res-level`, `#res-rough`, `#res-pause`, `#res-back`, `#res-stop` | [R386], [R387], [R388], [R389], [R390], [R391], [R393] |
-| [U115] | Resonance results | `#res-chart`, `#res-bands`, `#res-refine-<n>`, `#res-new` | [R390], [R394], [R395] |
+| [U114] | Resonance sweep | `#res-feed`, `#res-hz`, `#res-level`, `#res-rating`, `#res-rate-1`–`#res-rate-10`, `#res-rate-0`, `#res-pause`, `#res-back`, `#res-stop` | [R386], [R387], [R388], [R389], [R390], [R391], [R393] |
+| [U115] | Resonance results | `#res-chart`, `#res-bands`, `#res-band-stats-<n>`, `#res-refine-<n>`, `#res-new` | [R390], [R394], [R395], [R397] |
 
 ## Behavior
 ### Status, positions and modal state
@@ -386,7 +386,7 @@
 
 ### Resonance test (Mill)
 An ear-based test: the operator listens while one axis strokes back and forth at rising feeds and
-marks the feeds that sound rough ([D51], [X10]).
+rates how rough each feed sounds from 1 to 10 ([D51], [X10]).
 
 - [R383] On a Mill, [U8] lists [U112] in the `Machine` group right after `Home all` (never on a
   Lathe). It is enabled only while connected, `Idle`, not blocked per [R360] and, on `Tools`, live
@@ -455,12 +455,16 @@ marks the feeds that sound rough ([D51], [X10]).
 - [R388] [U114] shows the current level's feed (`#res-feed`, `<F> mm/min`; feeds everywhere in the
   test show up to 2 decimals, trailing zeros trimmed), its step rate
   (`#res-hz`, `<round(F / 60 × steps_per_mm)> Hz`), `#res-level` (`<k + 1> / <levels>`, plus
-  `not reached` per [R385] and `marked` once marked), and `Paused` while paused.
+  `not reached` per [R385]), `Paused` while paused, and the level's rating (`#res-rating`,
+  `Rating <r>` or `Not rated`).
   - [E411] ([R388]): X `steps_per_mm: 800`, level 5 of 104 at `F = 1500` → `1500 mm/min`,
     `20000 Hz`, `5 / 104`.
-- [R389] Pressing `Rough!` (`#res-rough`) marks the current level; while it is held, every level
-  that starts is marked too; releasing ends the hold. Marks are added only while a level is moving
-  (not while paused, cancelling or finished); a marked level stays marked.
+- [R389] Ten buttons `1`–`10` (`#res-rate-1`–`#res-rate-10`, two rows of five) rate the current
+  level; `0 / clear` (`#res-rate-0`) clears it (unrated = `0`). The last tap wins, so the operator can
+  correct a rating, and ratings can be set while the sweep runs or is paused. While the sweep view
+  is shown, keys `1`–`9` rate `1`–`9`, `0` rates `10`, and `Backspace`/`Delete` clear.
+  - [E418] ([R389]): at level 3 the operator taps `7`, then `4` → `Rating 4`, `#res-rate-4`
+    highlighted; `0 / clear` → `Not rated`; keys `0` then `Delete` → `Rating 10`, then `Not rated`.
 - [R390] `Pause` (`#res-pause`) stops sending sweep lines and sends jog cancel (`0x85`); as `Resume`
   it restarts the current level from its first line. `Back` (`#res-back`) cancels the same way and
   restarts the previous level (level 0 restarts itself). `Stop` (`#res-stop`) cancels the same way
@@ -491,20 +495,33 @@ marks the feeds that sound rough ([D51], [X10]).
   Failure: n/a.
 - [R393] Otherwise: taps on [U112] while disabled, on `Start` while disabled, and on sweep controls
   outside a sweep do nothing; field values outside [R384] are refused by the numpad.
-- [R394] [U115] lasts until the dialog closes ([X10]). `#res-chart` plots every swept level on a log
-  feed axis, marked levels as bars and `not reached` levels muted. `#res-bands` lists bands (runs of
-  consecutive marked levels), lowest first, as `<Fa>–<Fb> mm/min (<Ha>–<Hb> Hz)`, or
-  `<F> mm/min (<H> Hz)` for one level; with no marks it reads `No rough feeds marked`. `New test`
-  (`#res-new`) returns to [U113] with the same values.
-  - [E413] ([R394]): X `steps_per_mm: 800`, `1000`–`2000` swept with `1000`, `1050`, `1102.5` and
-    `2000` marked → bands `1000–1102.5 mm/min (13333–14700 Hz)` and `2000 mm/min (26667 Hz)`.
+- [R394] [U115] lasts until the dialog closes ([X10]). `#res-chart` plots the rating of every swept
+  level as a bar on a log feed axis (`not reached` levels muted). `#res-bands` lists bands (runs of
+  consecutive levels rated `1` or more), lowest first, as `<Fa>–<Fb> mm/min (<Ha>–<Hb> Hz)`, or
+  `<F> mm/min (<H> Hz)` for one level, each with its figures ([R397]); with no ratings it reads
+  `No feeds rated`. `New test` (`#res-new`) returns to [U113] with the same values.
+  - [E413] ([R394]): X `steps_per_mm: 800`, `1000`–`2000` swept with `1000`, `1050`, `1102.5` rated
+    `3`, `7`, `5` and `2000` rated `2` → bands `1000–1102.5 mm/min (13333–14700 Hz)` and
+    `2000 mm/min (26667 Hz)`.
+- [R397] Each band shows (`#res-band-stats-<n>`) its peak (the highest-rated level; tied levels give
+  their rating-weighted centre), the rating-weighted mean and standard deviation of feed, and the
+  FWHM: the width between the points, linearly interpolated on feed against the neighbouring level,
+  where the rating falls below half the peak (at the end of the sweep the band's last level), as
+  `peak <F> mm/min (<H> Hz), rating <R>/10 · mean <F> ± <σ> mm/min (<H> ± <σH> Hz) · FWHM <W> mm/min
+  (<WH> Hz)`, feeds with up to 2 decimals and Hz whole.
+  - [E417] ([R397]): `steps_per_mm: 800`, `1050`, `1102.5`, `1157.63` rated `2`, `6`, `4` between
+    unrated `1000` and `1215.51` →
+    `peak 1102.5 mm/min (14700 Hz), rating 6/10 · mean 1112.13 ± 37.15 mm/min (14828 ± 495 Hz) ·
+    FWHM 108.98 mm/min (1453 Hz)` (half-peak points `1063.13` and `1172.1`); `1050` and `1102.5`
+    both rated `5` → peak `1076.25 mm/min (14350 Hz)`.
 - [R395] Each band has `Refine` (`#res-refine-<n>`): after the `Start` checks ([R386]) it sweeps,
   with the same axis, stroke and time, from the level below the band to the level above it in the
   sweep that found the band, at a fifth of that sweep's step (at least `0.1 %`). The band then spans
-  the first to last refine-marked level and keeps that refine sweep, so `Refine` narrows it again;
-  with no marks it stays unchanged and is tagged `not confirmed`.
+  the first to last rated refine level and keeps that refine sweep and its ratings (its figures
+  [R397] come from them), so `Refine` narrows it again; with no ratings it stays unchanged and is
+  tagged `not confirmed`.
   - [E414] ([R395]): band `1000–1102.5` of [E413] (`5 %`) → `1 %` levels
-    `1000, 1010, 1020.1, 1030.3, 1040.6, …, 1149.47, 1157.63`; `1030.3`–`1093.69` marked →
+    `1000, 1010, 1020.1, 1030.3, 1040.6, …, 1149.47, 1157.63`; `1030.3`–`1093.69` rated →
     `1030.3–1093.69 mm/min (13737–14583 Hz)`.
   - [E416] ([R395]): `Refine` on that band again → `0.2 %` levels from `1020.1` to `1104.62`
     (`1020.1, 1022.14, 1024.18, …, 1102.77, 1104.62`); after that `0.1 %` steps.
@@ -531,8 +548,8 @@ Start: TouchNC is connected to a homed Mill in `Idle`, X near mid-travel.
 | --- | --- | --- | --- |
 | 1 | Opens Menu → `Resonance test` | Opens the setup view, reads the X settings, enables `Start` | [R383], [R396], [R384], [R386] |
 | 2 | Taps `Start` | Strokes X from 20 mm/min upward, showing feed and Hz | [R385], [R387], [R388] |
-| 3 | Holds `Rough!` while it sounds rough | Marks those levels | [R389] |
-| 4 | Taps `Stop` | Sends `0x85`, shows the chart and bands | [R390], [R394] |
+| 3 | Taps `1`–`10` while it sounds rough | Rates those levels | [R389] |
+| 4 | Taps `Stop` | Sends `0x85`, shows the rating chart and the bands with their figures | [R390], [R394], [R397] |
 | 5 | Taps `Refine` on a band | Sweeps it at 1 % steps and narrows the band | [R395] |
 
 End: X is stationary in `Idle` near its start; the bands are on screen only; nothing was saved.

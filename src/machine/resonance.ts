@@ -6,7 +6,7 @@ import {currentState, motionBlockReason} from './machine';
 
 /**
  * The ear-based resonance test ([R383]–[R396], [D51]): one axis strokes back and forth at rising
- * feeds while the operator marks the feeds that sound rough. Everything here is in mm and mm/min.
+ * feeds while the operator rates how rough each feed sounds (1–10). Everything here is in mm and mm/min.
  */
 
 /** An axis's running settings, read from the controller ([R396]). */
@@ -84,20 +84,74 @@ export function levelLines(axis: string, start: number, plan: LevelPlan): string
   return lines;
 }
 
-/** A run of consecutive marked levels, as level indexes ([R394]). */
+/** A run of consecutive levels rated 1 or more, as level indexes ([R394]). */
 export interface Band {
   first: number
   last: number
 }
 
-export function bandsOf(levelCount: number, marked: Set<number>): Band[] {
+/** The bands of a sweep's ratings (one per level, 0 = unrated) ([R394]). */
+export function bandsOf(ratings: number[]): Band[] {
   const bands: Band[] = [];
-  for (let k = 0; k < levelCount; k++) {
-    if (!marked.has(k)) continue;
+  ratings.forEach((r, k) => {
+    if (!(r >= 1)) return;
     const last = bands[bands.length - 1];
     if (last && last.last == k - 1) last.last = k; else bands.push({first: k, last: k});
-  }
+  });
   return bands;
+}
+
+/** A band's figures in mm/min ([R397]). */
+export interface BandStats {
+  peakRating: number
+  peakFeed: number
+  mean: number
+  std: number
+  fwhm: number
+}
+
+/**
+ * The figures of the band `first`–`last` of a sweep ([R397]): the peak (highest rating; tied levels
+ * give their rating-weighted centre), the rating-weighted mean and standard deviation, and the full
+ * width at half the peak rating, between the points (linearly interpolated on feed against the
+ * neighbouring levels) where the rating falls below half the peak; a band at the end of the sweep
+ * ends at its last level.
+ */
+export function bandStats(feeds: number[], ratings: number[], first: number, last: number): BandStats {
+  const r = (k: number) => (k >= 0 && k < ratings.length ? ratings[k] || 0 : 0);
+  let peakRating = 0, sumW = 0, sumWF = 0;
+  for (let k = first; k <= last; k++) {
+    peakRating = Math.max(peakRating, r(k));
+    sumW += r(k);
+    sumWF += r(k) * feeds[k];
+  }
+  const mean = sumW > 0 ? sumWF / sumW : feeds[first];
+  let sumWD = 0;
+  for (let k = first; k <= last; k++) sumWD += r(k) * (feeds[k] - mean) ** 2;
+  const std = sumW > 0 ? Math.sqrt(sumWD / sumW) : 0;
+  const peaks: number[] = [];
+  for (let k = first; k <= last; k++) if (r(k) == peakRating) peaks.push(k);
+  const peakFeed = peaks.reduce((a, k) => a + feeds[k], 0) / peaks.length;
+  const half = peakRating / 2;
+  const cross = (inside: number, outside: number) => {
+    if (outside < 0 || outside >= feeds.length) return feeds[inside];
+    const ri = r(inside), ro = r(outside);
+    return feeds[outside] + (half - ro) / (ri - ro) * (feeds[inside] - feeds[outside]);
+  };
+  let lo = peaks[0];
+  while (lo - 1 >= 0 && r(lo - 1) >= half) lo--;
+  let hi = peaks[peaks.length - 1];
+  while (hi + 1 < feeds.length && r(hi + 1) >= half) hi++;
+  const fwhm = cross(hi, hi + 1) - cross(lo, lo - 1);
+  return {peakRating, peakFeed, mean, std, fwhm};
+}
+
+/** `peak 1102.5 mm/min (14700 Hz), rating 6/10 · mean 1112.13 ± 38.6 mm/min (14828 ± 515 Hz) · FWHM 108.98 mm/min (1453 Hz)` ([R397]). */
+export function formatStats(st: BandStats, stepsPerMm: number): string {
+  const hz = (f: number) => stepRateHz(f, stepsPerMm);
+  return `peak ${formatFeed(st.peakFeed)} mm/min (${hz(st.peakFeed)} Hz), rating ${st.peakRating}/10`
+      + ` \u00b7 mean ${formatFeed(st.mean)} \u00b1 ${formatFeed(st.std)} mm/min (${hz(st.mean)} \u00b1 ${hz(st.std)} Hz)`
+      + ` \u00b7 FWHM ${formatFeed(st.fwhm)} mm/min (${hz(st.fwhm)} Hz)`;
 }
 
 /** `1000–1103 mm/min (13333–14707 Hz)` or `2000 mm/min (26667 Hz)` ([R394]). */
@@ -184,7 +238,8 @@ export interface SweepOptions {
  * abort (again when a line already sent is acknowledged after the cancel).
  */
 export class ResonanceSweep {
-  readonly marked = new Set<number>()
+  /** Each level's rating 1–10; unrated levels have none ([R389]). */
+  readonly ratings = new Map<number, number>()
   level = 0
   phase: SweepPhase = 'running'
   /** A cancel is under way: waiting for an `Idle` report with no line outstanding. */
@@ -199,7 +254,6 @@ export class ResonanceSweep {
   private awaitingIdle = false
   /** Runs on the next `Idle` report once the cancel settled (Resume/Back). */
   private afterCancel?: () => void
-  private holding = false
   private readonly onStatus = (e: StatusReportEvent) => this.status(e.state)
   private readonly onConnection = (connected: boolean) => {
     if (!connected) this.abort('connection lost');
@@ -218,18 +272,23 @@ export class ResonanceSweep {
     return this.opts.levels;
   }
 
-  /** A level is moving: marks are taken ([R389]). */
-  get moving(): boolean {
-    return this.phase == 'running' && !this.cancelling;
+  /** The current level's rating, 0 when unrated. */
+  get rating(): number {
+    return this.ratings.get(this.level) ?? 0;
   }
 
-  roughDown() {
-    this.holding = true;
-    if (this.moving) this.mark();
+  /** The ratings as one number per level (0 = unrated). */
+  ratingList(): number[] {
+    return this.opts.levels.map((_, k) => this.ratings.get(k) ?? 0);
   }
 
-  roughUp() {
-    this.holding = false;
+  /** Rates the current level 1–10, or clears it with 0; the last rating wins ([R389]). */
+  rate(rating: number) {
+    if (this.phase == 'done') return;
+    if (rating >= 1 && rating <= 10) this.ratings.set(this.level, Math.round(rating));
+    else if (rating == 0) this.ratings.delete(this.level);
+    else return;
+    this.opts.onUpdate();
   }
 
   pause() {
@@ -269,18 +328,12 @@ export class ResonanceSweep {
     this.finish(reason);
   }
 
-  private mark() {
-    this.marked.add(this.level);
-    this.opts.onUpdate();
-  }
-
   private runLevel(k: number) {
     if (this.phase != 'running') return;
     this.level = k;
     this.cancelling = false;
     this.awaitingIdle = false;
     this.pending = levelLines(this.opts.axis, this.opts.start, this.opts.levels[k]);
-    if (this.holding) this.marked.add(k);
     this.opts.onUpdate();
     this.sendNext();
   }
@@ -373,7 +426,6 @@ export class ResonanceSweep {
   private finish(abortReason?: string) {
     this.phase = 'done';
     this.pending = [];
-    this.holding = false;
     statusReportChannel.unregister(this.onStatus);
     connectionChannel.unregister(this.onConnection);
     window.removeEventListener('blur', this.onBlur);

@@ -7,8 +7,8 @@ import {axisNames, currentState, getAxisMachinePosition, refuseIfMotionBlocked} 
 import {setKeyboardJogBlocked} from '../machine/jogPanel';
 import {connectionChannel, StatusReportEvent, statusReportChannel} from '../events/eventbus';
 import {
-  AxisSettings, Band, bandsOf, feedLevels, formatBand, formatFeed, LevelPlan, levelPlan, readAxisSettings,
-  refineStepPct, ResonanceSetup, ResonanceSweep, startBlockReason, stepRateHz, stoppedMessage,
+  AxisSettings, Band, bandsOf, bandStats, feedLevels, formatBand, formatFeed, formatStats, LevelPlan, levelPlan,
+  readAxisSettings, refineStepPct, ResonanceSetup, ResonanceSweep, startBlockReason, stepRateHz, stoppedMessage,
 } from '../machine/resonance';
 
 /** The setup values last for the page session only ([R384], [X10]); `maxFeed` undefined: the axis default. */
@@ -25,6 +25,8 @@ interface ResultBand {
    * level below to the level above the band in them, at a fifth of that step ([R395]). */
   levels: number[]
   stepPct: number
+  /** The rating of each of `levels` (0 = unrated): the band's figures come from them ([R397]). */
+  ratings: number[]
   /** Index range of the band in `levels`. */
   first: number
   last: number
@@ -35,7 +37,7 @@ type View = 'setup' | 'sweep' | 'results';
 
 /**
  * The resonance test dialog ([U113]–[U115], [R383]–[R396], [P12]): setup, the sweep with its big
- * feed / Hz display and `Rough!` button, and the results (chart and bands, on screen only).
+ * feed / Hz display and 1–10 rating buttons, and the results (chart and bands, on screen only).
  */
 export class ResonanceDialog {
   private readonly shell: DialogShell
@@ -46,7 +48,7 @@ export class ResonanceDialog {
   /** The main sweep's setup, levels and marks, kept for the results and Refine. */
   private mainSetup?: ResonanceSetup
   private mainLevels: LevelPlan[] = []
-  private mainMarked = new Set<number>()
+  private mainRatings: number[] = []
   /** How many of the main sweep's levels were swept (all, unless it was stopped early). */
   private mainSwept = 0
   private bands: ResultBand[] = []
@@ -58,6 +60,17 @@ export class ResonanceDialog {
   }
   private readonly onConnection = () => {
     if (this.view == 'setup') this.render();
+  }
+  /** Digits 1–9 rate 1–9 and 0 rates 10; Backspace/Delete clear, during the sweep only ([R389]). */
+  private readonly onKey = (e: KeyboardEvent) => {
+    if (this.view != 'sweep' || !this.sweep || this.sweep.phase == 'done' || !this.shell.isActive()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    let rating: number | undefined;
+    if (/^[0-9]$/.test(e.key)) rating = e.key == '0' ? 10 : Number(e.key);
+    else if (e.key == 'Backspace' || e.key == 'Delete') rating = 0;
+    if (rating == undefined) return;
+    e.preventDefault();
+    this.sweep.rate(rating);
   }
 
   constructor() {
@@ -74,6 +87,7 @@ export class ResonanceDialog {
       onClosed: () => this.closed(),
     });
     setKeyboardJogBlocked(true);
+    window.addEventListener('keydown', this.onKey);
     statusReportChannel.register(this.onStatus, 'resonance-dialog');
     connectionChannel.register(this.onConnection, 'resonance-dialog');
     for (const axis of axisNames) {
@@ -89,6 +103,7 @@ export class ResonanceDialog {
   private closed() {
     if (this.sweep && this.sweep.phase != 'done') this.sweep.stop();
     setKeyboardJogBlocked(false);
+    window.removeEventListener('keydown', this.onKey);
     statusReportChannel.unregister(this.onStatus);
     connectionChannel.unregister(this.onConnection);
   }
@@ -186,7 +201,7 @@ export class ResonanceDialog {
     this.mainSetup = setup;
     this.mainLevels = feedLevels(setup.minFeed, setup.maxFeed, setup.stepPct)
         .map(f => levelPlan(f, setup.stroke, setup.timeS, accel));
-    this.mainMarked = new Set();
+    this.mainRatings = [];
     this.bands = [];
     this.refining = undefined;
     this.runSweep(this.mainLevels);
@@ -215,25 +230,18 @@ export class ResonanceDialog {
     if (!sweep) return;
     const plan = sweep.levels[sweep.level];
     const spm = this.axisSettings(this.mainSetup!.axis)?.stepsPerMm ?? 0;
-    const tags = [
-      ...(plan.reached ? [] : ['not reached']),
-      ...(sweep.marked.has(sweep.level) ? ['marked'] : []),
-    ];
+    const tags = plan.reached ? [] : ['not reached'];
     const paused = sweep.phase == 'paused';
-    const rough = element('button', 'res-rough', roughClass, 'Rough!') as HTMLButtonElement;
-    rough.type = 'button';
-    rough.dataset.noTapFeedback = '';
-    const down = (e: Event) => {
-      e.preventDefault();
-      rough.classList.add(roughHeldClass.name);
-      sweep.roughDown();
+    const rating = sweep.rating;
+    const rateButton = (r: number, label: string) => {
+      const b = element('button', `res-rate-${r}`, r == 0 ? rateClearClass : rateClass, label) as HTMLButtonElement;
+      b.type = 'button';
+      b.title = r == 0 ? 'Clear the rating' : `Rate ${r} of 10`;
+      if (r > 0 && r == rating) b.classList.add(rateActiveClass.name);
+      b.onclick = () => sweep.rate(r);
+      return b;
     };
-    const up = () => {
-      rough.classList.remove(roughHeldClass.name);
-      sweep.roughUp();
-    };
-    rough.addEventListener('pointerdown', down);
-    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) rough.addEventListener(ev, up);
+    const rates = panel('res-rates', ratesClass, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(r => rateButton(r, String(r))));
     const pause = dialogButton('res-pause', paused ? 'Resume' : 'Pause',
         () => paused ? sweep.resume() : sweep.pause());
     const back = dialogButton('res-back', 'Back', () => sweep.back());
@@ -244,7 +252,12 @@ export class ResonanceDialog {
         element('div', 'res-hz', hzClass, `${stepRateHz(plan.feed, spm)} Hz`),
         element('div', 'res-level', levelClass,
             [`${sweep.level + 1} / ${sweep.levels.length}`, ...tags, ...(paused ? ['Paused'] : [])].join(' \u00b7 ')),
-        rough,
+        panel('', ratingRowClass, [
+          element('div', 'res-rating', ratingClass.plus(rating ? ratingSetClass : undefined),
+              rating ? `Rating ${rating}` : 'Not rated'),
+          rateButton(0, '0 / clear'),
+        ]),
+        rates,
         panel('', sweepActionsClass, [pause, back, stop]),
     );
   }
@@ -252,16 +265,18 @@ export class ResonanceDialog {
   private sweepDone(reason?: string) {
     const sweep = this.sweep!;
     this.stopReason = reason;
+    const ratings = sweep.ratingList();
     if (this.refining) {
-      // the band spans the refine-marked levels, or stays and is tagged `not confirmed` ([R395])
-      const marked = [...sweep.marked].sort((a, b) => a - b);
-      if (marked.length) {
+      // the band spans the first to last rated refine level, or stays and is tagged `not confirmed` ([R395])
+      const rated = ratings.map((r, k) => r >= 1 ? k : -1).filter(k => k >= 0);
+      if (rated.length) {
         // the refine sweep becomes the band's sweep, so Refine can narrow it again
         const band = this.refining;
         band.levels = sweep.levels.map(l => l.feed);
+        band.ratings = ratings;
         band.stepPct = this.refineStep;
-        band.first = marked[0];
-        band.last = marked[marked.length - 1];
+        band.first = rated[0];
+        band.last = rated[rated.length - 1];
         band.lo = band.levels[band.first];
         band.hi = band.levels[band.last];
         band.notConfirmed = false;
@@ -270,12 +285,12 @@ export class ResonanceDialog {
       }
       this.refining = undefined;
     } else {
-      this.mainMarked = new Set(sweep.marked);
+      this.mainRatings = ratings;
       this.mainSwept = sweep.level + 1;
       const feeds = this.mainLevels.map(l => l.feed);
-      this.bands = bandsOf(feeds.length, this.mainMarked).map((b: Band) => ({
+      this.bands = bandsOf(ratings).map((b: Band) => ({
         first: b.first, last: b.last, lo: feeds[b.first], hi: feeds[b.last],
-        levels: feeds, stepPct: this.mainSetup!.stepPct,
+        levels: feeds, ratings, stepPct: this.mainSetup!.stepPct,
       }));
     }
     this.view = 'results';
@@ -289,18 +304,24 @@ export class ResonanceDialog {
     const inBand = (k: number) => this.bands.some(b => this.mainLevels[k].feed >= b.lo && this.mainLevels[k].feed <= b.hi);
     // every swept level along a log feed axis: the levels are geometric, so equal widths ([R394])
     const chart = panel('res-chart', chartClass, this.mainLevels.slice(0, this.mainSwept).map((plan, k) => {
-      const bar = panel('', barClass.plus(this.mainMarked.has(k) ? barMarkedClass : undefined)
+      const rating = this.mainRatings[k] ?? 0;
+      const bar = panel('', barClass.plus(rating ? barMarkedClass : undefined)
           .plus(inBand(k) ? barBandClass : undefined).plus(plan.reached ? undefined : barNotReachedClass));
-      bar.title = `${formatFeed(plan.feed)} mm/min${plan.reached ? '' : ' (not reached)'}`;
+      if (rating) bar.style.height = `${rating * 10}%`;  // rating vs feed ([R394])
+      bar.title = `${formatFeed(plan.feed)} mm/min${rating ? `: ${rating}/10` : ''}${plan.reached ? '' : ' (not reached)'}`;
       return bar;
     }));
     const rows = this.bands.length
       ? this.bands.map((b, i) => panel('', bandRowClass, [
-        element('span', '', bandTextClass,
-            formatBand(b.lo, b.hi, spm) + (b.notConfirmed ? ' \u00b7 not confirmed' : '')),
+        panel('', bandInfoClass, [
+          element('span', '', bandTextClass,
+              formatBand(b.lo, b.hi, spm) + (b.notConfirmed ? ' \u00b7 not confirmed' : '')),
+          element('div', `res-band-stats-${i + 1}`, bandStatsClass,
+              formatStats(bandStats(b.levels, b.ratings, b.first, b.last), spm)),
+        ]),
         dialogButton(`res-refine-${i + 1}`, 'Refine', () => this.refine(b)),
       ]))
-      : [element('div', '', bandTextClass, 'No rough feeds marked')];
+      : [element('div', '', bandTextClass, 'No feeds rated')];
     const header = this.stopReason ? [element('div', 'res-stopped', reasonClass, stoppedMessage(this.stopReason))] : [];
     this.body.replaceChildren(
         ...header,
@@ -390,22 +411,57 @@ const levelClass = cssClass("resonanceLevel", css`
   opacity: 0.8;
 `);
 
-const roughClass = cssClass("resonanceRough", css`
-  width: 100%;
-  min-height: 160px;
-  border: none;
-  border-radius: var(--radius-md);
-  background: var(--warning);
-  color: black;
+const ratingRowClass = cssClass("resonanceRatingRow", css`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+`);
+
+const ratingClass = cssClass("resonanceRating", css`
   font-size: var(--text-xl);
   font-weight: 700;
-  touch-action: none;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+`);
+
+const ratingSetClass = cssClass("resonanceRatingSet", css`
+  opacity: 1;
+  color: var(--warning);
+`);
+
+const ratesClass = cssClass("resonanceRates", css`
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+`);
+
+const rateClass = cssClass("resonanceRate", css`
+  min-height: 64px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--text-color, inherit);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  touch-action: manipulation;
   user-select: none;
 `);
 
-const roughHeldClass = cssClass("resonanceRoughHeld", css`
-  background: var(--danger);
-  color: white;
+const rateActiveClass = cssClass("resonanceRateActive", css`
+  background: var(--warning);
+  color: black;
+`);
+
+const rateClearClass = cssClass("resonanceRateClear", css`
+  min-height: var(--ctrl-md);
+  padding: 0 14px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-sm);
 `);
 
 const sweepActionsClass = cssClass("resonanceSweepActions", css`
@@ -459,6 +515,19 @@ const bandRowClass = cssClass("resonanceBandRow", css`
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+`);
+
+const bandInfoClass = cssClass("resonanceBandInfo", css`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+`);
+
+const bandStatsClass = cssClass("resonanceBandStats", css`
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 `);
 
 const bandTextClass = cssClass("resonanceBandText", css`

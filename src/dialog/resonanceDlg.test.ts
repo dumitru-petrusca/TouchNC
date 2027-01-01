@@ -142,7 +142,7 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect(setKeyboardJogBlocked).toHaveBeenLastCalledWith(false);
   });
 
-  test('[R388] [R387] [R389] the sweep shows feed, Hz and level, and Rough! marks it', async () => {
+  test('[E418] [R388] [R387] [R389] the sweep shows feed, Hz, level and rating; buttons and keys rate it', async () => {
     await open();
     enter('res-feed-min', '1500');
     btn('res-start').click();
@@ -150,9 +150,25 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     expect(text('res-feed')).toBe('1500 mm/min');
     expect(text('res-hz')).toBe('20000 Hz');
     expect(text('res-level')).toBe('1 / 7');
-    byId('res-rough').dispatchEvent(new Event('pointerdown'));
-    byId('res-rough').dispatchEvent(new Event('pointerup'));
-    expect(text('res-level')).toBe('1 / 7 \u00b7 marked');
+    expect(text('res-rating')).toBe('Not rated');
+    expect(byId('res-rates').querySelectorAll('button')).toHaveLength(10);
+    btn('res-rate-7').click();
+    btn('res-rate-4').click();  // the last tap wins
+    expect(text('res-rating')).toBe('Rating 4');
+    expect(btn('res-rate-4').classList.contains('resonanceRateActive')).toBe(true);
+    expect(btn('res-rate-7').classList.contains('resonanceRateActive')).toBe(false);
+    btn('res-rate-0').click();
+    expect(text('res-rating')).toBe('Not rated');
+    const key = (k: string) => window.dispatchEvent(new KeyboardEvent('keydown', {key: k, cancelable: true}));
+    key('0');
+    expect(text('res-rating')).toBe('Rating 10');
+    key('3');
+    expect(text('res-rating')).toBe('Rating 3');
+    key('Delete');
+    expect(text('res-rating')).toBe('Not rated');
+    key('Backspace');
+    key('a');  // other keys are ignored
+    expect(text('res-rating')).toBe('Not rated');
   });
 
   test('[R390] [U114] Escape during the sweep is Stop and shows the results', async () => {
@@ -162,37 +178,36 @@ describe('ResonanceDialog ([U113]–[U115])', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
     expect(cancels()).toBe(1);
     expect(byId('resonance-dialog')).not.toBeNull();
-    expect(text('res-bands')).toBe('No rough feeds marked');
+    expect(text('res-bands')).toBe('No feeds rated');
     expect(byId('res-chart').children).toHaveLength(1);  // only the swept level ([R394])
   });
 
-  test('[E413] [E414] [E416] [R394] [R395] results list the bands; Refine narrows a band again and again or tags it not confirmed', async () => {
+  test('[E413] [E414] [E416] [R394] [R395] [R397] results chart the ratings and list the bands with figures; Refine narrows a band again and again or tags it not confirmed', async () => {
     await open();
     enter('res-feed-min', '1000');
     enter('res-feed-max', '2000');
     btn('res-start').click();
-    const levels = 16;  // 1000, 1050, 1103, 1158, …, 1980, 2000
+    const levels = 16;  // 1000, 1050, 1102.5, 1157.63, …, 1979.93, 2000
+    const rated: Record<number, number> = {0: 3, 1: 7, 2: 5, [levels - 1]: 2};
     for (let k = 0; k < levels; k++) {
-      if ([0, 1, 2, levels - 1].includes(k)) {
-        byId('res-rough').dispatchEvent(new Event('pointerdown'));
-        byId('res-rough').dispatchEvent(new Event('pointerup'));
-      }
+      if (rated[k]) btn(`res-rate-${rated[k]}`).click();
       await finishLevel();
     }
     expect(Array.from(byId('res-bands').querySelectorAll('span')).map(s => s.textContent))
         .toEqual(['1000\u20131102.5 mm/min (13333\u201314700 Hz)', '2000 mm/min (26667 Hz)']);
     expect(byId('res-chart').children).toHaveLength(levels);
+    expect((byId('res-chart').children[1] as HTMLElement).style.height).toBe('70%');  // rating vs feed
+    expect(text('res-band-stats-1')).toContain('peak 1050 mm/min (14000 Hz), rating 7/10');
+    expect(text('res-band-stats-2')).toContain('peak 2000 mm/min (26667 Hz), rating 2/10');
 
     btn('res-refine-1').click();  // 1000 … 1157.63 at 1 %
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1000 X-100.000']);
     for (let k = 0; k < 16; k++) {
-      if (k >= 3 && k <= 9) {  // 1030.3 … 1093.69
-        byId('res-rough').dispatchEvent(new Event('pointerdown'));
-        byId('res-rough').dispatchEvent(new Event('pointerup'));
-      }
+      if (k >= 3 && k <= 9) btn(k == 6 ? 'res-rate-9' : 'res-rate-5').click();  // 1030.3 … 1093.69, peak 1061.52
       await finishLevel();
     }
     expect(byId('res-bands').querySelector('span')!.textContent).toBe('1030.3\u20131093.69 mm/min (13737\u201314583 Hz)');
+    expect(text('res-band-stats-1')).toContain('peak 1061.52 mm/min (14154 Hz), rating 9/10');  // from the refine sweep
 
     btn('res-refine-1').click();  // again: 1020.1 … 1104.62 at 0.2 % ([E416])
     expect(lines().slice(-1)).toEqual(['$J=G53 G21 F1020.1 X-100.000']);

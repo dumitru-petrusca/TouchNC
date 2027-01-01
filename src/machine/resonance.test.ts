@@ -15,7 +15,7 @@ import {ConnectionStatus, setConnectionStatus} from '../http/connection';
 import {messages} from '../messages/messages';
 import {processMachineState} from './machine';
 import {
-  abortReasonFor, bandsOf, feedLevels, formatBand, formatFeed, levelLines, levelPlan, readAxisSettings,
+  abortReasonFor, bandsOf, bandStats, feedLevels, formatStats, formatBand, formatFeed, levelLines, levelPlan, readAxisSettings,
   refineStepPct, ResonanceSweep, startBlockReason, stepRateHz,
 } from './resonance';
 import {State} from '../events/eventbus';
@@ -78,13 +78,30 @@ describe('resonance test logic ([R385], [R387], [R388], [R394])', () => {
     expect(stepRateHz(16.54, 800)).toBe(221);
   });
 
-  test('[E413] [R394] consecutive marked levels merge into bands', () => {
+  test('[E413] [R394] consecutive rated levels merge into bands', () => {
     const levels = feedLevels(1000, 2000, 5);
-    const marked = new Set([0, 1, 2, levels.length - 1]);
-    const bands = bandsOf(levels.length, marked);
+    const ratings = levels.map(() => 0);
+    [ratings[0], ratings[1], ratings[2], ratings[levels.length - 1]] = [3, 7, 5, 2];
+    const bands = bandsOf(ratings);
     expect(bands).toEqual([{first: 0, last: 2}, {first: levels.length - 1, last: levels.length - 1}]);
     expect(bands.map(b => formatBand(levels[b.first], levels[b.last], 800)))
         .toEqual(['1000\u20131102.5 mm/min (13333\u201314700 Hz)', '2000 mm/min (26667 Hz)']);
+  });
+
+  test('[E417] [R397] band figures: peak, weighted mean and deviation, FWHM', () => {
+    const feeds = [1000, 1050, 1102.5, 1157.63, 1215.51];
+    const st = bandStats(feeds, [0, 2, 6, 4, 0], 1, 3);
+    expect(st.peakRating).toBe(6);
+    expect(st.peakFeed).toBe(1102.5);
+    expect(st.mean).toBeCloseTo(1112.1267, 3);
+    expect(st.std).toBeCloseTo(37.1458, 3);
+    expect(st.fwhm).toBeCloseTo(1172.1 - 1063.125, 6);
+    expect(formatStats(st, 800)).toBe('peak 1102.5 mm/min (14700 Hz), rating 6/10 \u00b7 mean 1112.13 \u00b1 37.15 mm/min'
+        + ' (14828 \u00b1 495 Hz) \u00b7 FWHM 108.98 mm/min (1453 Hz)');
+    // tied peaks: their rating-weighted centre
+    expect(bandStats(feeds, [0, 5, 5, 0, 0], 1, 2).peakFeed).toBe(1076.25);
+    // a band at the start of the sweep ends at its first level
+    expect(bandStats(feeds, [4, 4, 0, 0, 0], 0, 1).fwhm).toBeCloseTo(1050 + (2 - 0) / 4 * 52.5 - 1000, 6);
   });
 
   test('[E414] [E416] [R395] refine at a fifth of the step (at least 0.1 %), again and again', () => {
@@ -204,17 +221,19 @@ describe('ResonanceSweep ([R387]–[R391])', () => {
     expect(sweep.phase).toBe('done');
   });
 
-  test('[R389] Rough! marks the current level; held, it marks every level that starts', async () => {
+  test('[E418] [R389] ratings 1–10 of the current level; the last tap wins and 0 clears', async () => {
     startSweep();
-    sweep.roughDown();
-    sweep.roughUp();
-    expect([...sweep.marked]).toEqual([0]);
-    await ack(5);
-    sweep.roughDown();
-    report('<Idle|MPos:-100,0,0|FS:0,0>');
+    sweep.rate(7);
+    sweep.rate(4);
+    expect(sweep.rating).toBe(4);
     await ack(5);
     report('<Idle|MPos:-100,0,0|FS:0,0>');
-    expect([...sweep.marked].sort()).toEqual([0, 1, 2]);
+    expect(sweep.rating).toBe(0);  // a new level starts unrated
+    sweep.rate(10);
+    sweep.rate(11);  // ignored
+    expect(sweep.ratingList()).toEqual([4, 10, 0]);
+    sweep.rate(0);
+    expect(sweep.ratingList()).toEqual([4, 0, 0]);
   });
 
   test('[R390] Pause cancels with 0x85, cancels again after a late ack, and Resume restarts the level', async () => {
@@ -223,9 +242,8 @@ describe('ResonanceSweep ([R387]–[R391])', () => {
     sweep.pause();
     expect(cancels()).toBe(1);
     expect(sweep.phase).toBe('paused');
-    sweep.roughDown();
-    expect(sweep.marked.size).toBe(0);  // no marks while paused
-    sweep.roughUp();
+    sweep.rate(3);  // ratings can be set while paused
+    expect(sweep.rating).toBe(3);
     await ack();  // the line already sent: cancel again
     expect(cancels()).toBe(2);
     expect(lines()).toHaveLength(2);

@@ -10,7 +10,7 @@ async function enter(ui: Page, id: string, value: string) {
 }
 
 test.describe('resonance test', () => {
-  test('[F7] [R383] [R387] [R389] [R390] [R394] sweep X by ear, mark a rough feed, refine and stop', async ({ui, sim}) => {
+  test('[F7] [R383] [R387] [R389] [R390] [R394] [R397] sweep X by ear, rate a rough feed, refine and stop', async ({ui, sim}) => {
     await sim.set({speed: 1});
     await sim.command('G53 G0 X-100');
     await sim.waitFor(s => {
@@ -31,11 +31,12 @@ test.describe('resonance test', () => {
     await ui.locator('#res-start').click();
     await expect(ui.locator('#res-feed')).toHaveText('1000 mm/min');
     await expect(ui.locator('#res-hz')).toHaveText('8333 Hz');
-    await ui.locator('#res-rough').dispatchEvent('pointerdown');
-    await ui.locator('#res-rough').dispatchEvent('pointerup');
+    await ui.locator('#res-rate-6').click();
+    await expect(ui.locator('#res-rating')).toHaveText('Rating 6');
 
-    // levels 1000, 1050, 1100: the results list the marked first level
+    // levels 1000, 1050, 1100: the results list the rated first level with its figures
     await expect(ui.locator('#res-bands')).toContainText('1000 mm/min (8333 Hz)', {timeout: 30_000});
+    await expect(ui.locator('#res-band-stats-1')).toContainText('peak 1000 mm/min (8333 Hz), rating 6/10');
     const jogs = (await sim.commands()).filter(c => c.startsWith('$J='));
     expect(jogs[0]).toBe('$J=G53 G21 F1000 X-100.000');
     expect(jogs).toContain('$J=G53 G21 F1000 X-91.667');
