@@ -88,7 +88,7 @@ jest.mock('../../http/http', () => ({
 }));
 
 const selectTabMock = jest.fn();
-jest.mock('../tabs', () => ({selectTab: (...args: any[]) => selectTabMock(...args)}));
+jest.mock('../tabs', () => ({selectTab: (...args: any[]) => selectTabMock(...args), isOfflineStandIn: () => false}));
 
 let lastFSDialogArgs: any;
 jest.mock('../../fs/fsdialog', () => ({

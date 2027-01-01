@@ -54,7 +54,7 @@ jest.mock('./preview3d', () => ({
 }));
 jest.mock('../../toolpath/stockSim', () => ({simulateStock: jest.fn()}));
 jest.mock('../program', () => ({loadGeneratedGCode: jest.fn(), runLoadedProgram: jest.fn()}));
-jest.mock('../tabs', () => ({selectTab: jest.fn()}));
+jest.mock('../tabs', () => ({selectTab: jest.fn(), isOfflineStandIn: () => false}));
 jest.mock('../../fs/fsdialog', () => ({FSDialog: class {}}));
 jest.mock('../../fs/dropboxdialog', () => ({
   DropboxDialog: class {},

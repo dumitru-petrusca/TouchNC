@@ -23,7 +23,7 @@ import {SimPanel, simPanelButtonClass} from '../../toolpath/simPanel';
 import {materialKc, MoveLoads} from '../../toolpath/cutLoad';
 import type {GCodeModel} from '../../toolpath/gcodeModel';
 import {connectionChannel, fixtureLibraryChannel, machineProfileChannel, preferencesChannel, statusReportChannel, tabSelectChannel, toolTableChannel} from '../../events/eventbus';
-import {selectTab} from '../tabs';
+import {isOfflineStandIn, selectTab} from '../tabs';
 import {loadGeneratedGCode} from '../program';
 import {
   addTool, effectiveToolParams, isEmpty as isToolSlotEmpty, isMeasured as isToolSlotMeasured, refreshTools,
@@ -267,6 +267,7 @@ export class StepPanel {
   /** The current plan file's bytes (built lazily); undefined while the file has no plan ([R240]). */
   private planBytes?: () => Uint8Array
   private restoredLastSession = false
+  private restoreTimer?: ReturnType<typeof setTimeout>
   private selectedFaces: StepFace[] = []
   private selectedEdges: StepEdge[] = []
   private partVisible: boolean[] = []
@@ -547,9 +548,17 @@ export class StepPanel {
   activate() {
     this.active = true;
     this.renderChatPanel();
-    if (!this.restoredLastSession && !this.model && !this.loading) {
-      this.restoredLastSession = true;
-      void this.restoreLastSession();
+    clearTimeout(this.restoreTimer);
+    if (!this.previewElement.isConnected) {
+      // built (camPage) but not shown yet: not a visit
+    } else if (isOfflineStandIn()) {
+      // Shown only until the controller connects (at startup, [R220]): not a visit. Restoring would load
+      // OpenCascade and parse the STEP file at startup ([N1]); restore only if the tab is still shown later.
+      this.restoreTimer = setTimeout(() => {
+        if (this.active) this.restoreOnFirstVisit();
+      }, STAND_IN_RESTORE_DELAY_MS);
+    } else {
+      this.restoreOnFirstVisit();
     }
     requestAnimationFrame(() => {
       if (!this.active) {
@@ -761,6 +770,14 @@ export class StepPanel {
         .then(async d => this.parseAndDisplay(token, d.bytes, d.name, 'dropbox', d.path,
             {rev: d.rev, planFile: await readDropboxPlanFile(d.path)}))
         .catch(err => this.handleLoadFailure(token, entry.path, err));
+  }
+
+  /** Reloads the last session the first time the page is visited after a restart ([R120]). */
+  private restoreOnFirstVisit() {
+    if (!this.restoredLastSession && !this.model && !this.loading) {
+      this.restoredLastSession = true;
+      void this.restoreLastSession();
+    }
   }
 
   private async restoreLastSession(): Promise<void> {
@@ -4336,6 +4353,11 @@ function cardStatusText(card: WriteCard): string {
 
 /** How long matching an embedded plan's tools waits for the tool table ([R139]). */
 const TOOL_TABLE_READ_TIMEOUT_MS = 4000;
+/**
+ * How long the CAM tab, shown at startup in place of the machine tabs until the controller connects
+ * ([R220]), waits before restoring the last session: still shown by then, no controller is answering.
+ */
+export const STAND_IN_RESTORE_DELAY_MS = 10_000;
 
 /** The Electron STEP file bridge in preload.js ([C3]); absent in a plain browser. */
 interface StepFileBridge extends LocalJobBridge {

@@ -110,6 +110,14 @@ export function getSelectedTab(): string {
   return selectedTab;
 }
 
+/**
+ * The shown tab only stands in for a locked machine tab until the connection opens, which goes back to
+ * the remembered tab ([R220]): e.g. CAM at startup. It wasn't chosen by the operator.
+ */
+export function isOfflineStandIn(): boolean {
+  return offline && returnTab != undefined && selectedTab == offlineTab();
+}
+
 /** The selected tab's primary action, if it has one right now. */
 export function selectedPrimaryAction(): PrimaryAction | undefined {
   return tabs.get(selectedTab)?.primaryAction?.();

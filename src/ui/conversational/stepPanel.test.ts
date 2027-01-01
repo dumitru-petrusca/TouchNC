@@ -97,7 +97,11 @@ jest.mock('../../http/http', () => ({
 }));
 
 const selectTabMock = jest.fn();
-jest.mock('../tabs', () => ({selectTab: (...args: any[]) => selectTabMock(...args)}));
+const standIn = {value: false};
+jest.mock('../tabs', () => ({
+  selectTab: (...args: any[]) => selectTabMock(...args),
+  isOfflineStandIn: () => standIn.value,
+}));
 
 let lastFSDialogArgs: any;
 jest.mock('../../fs/fsdialog', () => ({
@@ -219,6 +223,7 @@ beforeEach(() => {
   lastFSDialogArgs = undefined;
   mockGrid = undefined;
   selectTabMock.mockClear();
+  standIn.value = false;
   resetOcctLoaderForTests();
   processModal('[GC:G0 G54 G17 G21 G90 G94 M5 M9 T1 F0 S0]');
   messages.clear();
@@ -232,6 +237,51 @@ afterEach(() => {
 });
 
 describe('CAM tab (camPage.ts + stepPanel.ts)', () => {
+  test('[R120] [N1] [R220] the CAM tab shown at startup until the controller connects does not restore the last session', async () => {
+    jest.useFakeTimers();
+    try {
+      const storage = require('../../cam/camStorage');
+      const load = jest.spyOn(storage, 'loadLastCamSession').mockResolvedValue(undefined);
+      const {StepPanel, STAND_IN_RESTORE_DELAY_MS} = require('./stepPanel');
+
+      // built but not shown yet (camPage makes it visible before any tab is selected): no restore
+      standIn.value = false;
+      const panel = new StepPanel();
+      panel.setVisible(true);
+      expect(load).not.toHaveBeenCalled();
+      panel.setVisible(false);
+      document.body.append(panel.fileBar, panel.previewElement, panel.setup);
+
+      // shown as the offline stand-in, then the controller connects and the app moves on: no restore
+      standIn.value = true;
+      panel.activate();
+      expect(load).not.toHaveBeenCalled();
+      panel.setVisible(false);
+      jest.advanceTimersByTime(STAND_IN_RESTORE_DELAY_MS);
+      expect(load).not.toHaveBeenCalled();
+
+      // the operator opens the CAM tab: restores, once
+      standIn.value = false;
+      panel.setVisible(true);
+      expect(load).toHaveBeenCalledTimes(1);
+      panel.setVisible(false);
+      panel.setVisible(true);
+      expect(load).toHaveBeenCalledTimes(1);
+
+      // still shown as the stand-in after the delay (no controller answers): restores then
+      standIn.value = true;
+      const unconnected = new StepPanel();
+      document.body.replaceChildren(unconnected.fileBar, unconnected.previewElement, unconnected.setup);
+      load.mockClear();
+      unconnected.activate();
+      jest.advanceTimersByTime(STAND_IN_RESTORE_DELAY_MS - 1);
+      expect(load).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(load).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
   test('[R267] [R96] [R99] [R66] the CAM tab has only the file bar above the viewport and inspector; Manual no longer has CAM', () => {
     const page = mountCam();
 

@@ -1027,7 +1027,9 @@ defaults); a failed write warns with [M78] and stays pending.
     plan file content last read or written ([R243]) and whether a controller-file or Dropbox save is
     still pending ([R143], [R177]). On the first visit to the `CAM` tab after a restart (keeping
     OpenCascade lazy on startup per [N1]), TouchNC automatically reloads the last STEP file and its
-    plan, saving later edits to the original plan file. Tapping `Close` (`#step-clear`) clears the
+    plan, saving later edits to the original plan file. The `CAM` tab shown at startup in place of
+    the locked machine tabs until the controller connects ([R220]) is not a visit: it restores only
+    if it is still shown 10 s later (no controller answering). Tapping `Close` (`#step-clear`) clears the
     cached last session so a subsequent restart starts empty.
   - [E58] ([R120]): loading `rounded-cube.step`, switching Setup 1 to `tube` stock and adding a
     contour operation, then restarting/reloading and opening the `CAM` tab restores

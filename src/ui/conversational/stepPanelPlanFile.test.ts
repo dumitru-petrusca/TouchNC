@@ -49,7 +49,7 @@ jest.mock('../../http/http', () => ({
   ...jest.requireActual('../../http/http'),
   sendCommandAndGetStatus: jest.fn(() => Promise.resolve()),
 }));
-jest.mock('../tabs', () => ({selectTab: jest.fn()}));
+jest.mock('../tabs', () => ({selectTab: jest.fn(), isOfflineStandIn: () => false}));
 let lastFSDialogArgs: any;
 jest.mock('../../fs/fsdialog', () => ({
   FSDialog: class {
